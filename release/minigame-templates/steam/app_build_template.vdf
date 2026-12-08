@@ -1,0 +1,22 @@
+// SteamPipe 构建脚本模板（参考 steam-publish 规范）
+// 使用前将 AppID 与 DepotID 替换为 Steamworks 后台分配的真实数字 ID
+"AppBuild"
+{
+    "AppID"       "1000"
+    "Desc"        "FaceRoll 翻面方块 v1.0.0 正式版"
+    "ContentRoot" "..\content\"
+    "BuildOutput" "..\output\"
+
+    "Depots"
+    {
+        "1001"
+        {
+            "FileMapping"
+            {
+                "LocalPath"  "*"
+                "DepotPath"  "."
+                "recursive"  "1"
+            }
+        }
+    }
+}

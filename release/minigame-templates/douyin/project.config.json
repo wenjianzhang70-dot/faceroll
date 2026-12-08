@@ -1,0 +1,10 @@
+{
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "postcss": true,
+    "minified": true
+  },
+  "appid": "REPLACE_WITH_YOUR_DOUYIN_MINIGAME_APPID",
+  "projectname": "fanmian-fangkuai"
+}

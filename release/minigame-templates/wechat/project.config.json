@@ -1,0 +1,16 @@
+{
+  "description": "翻面方块 FaceRoll 微信小游戏工程模板（请在微信公众平台注册后替换 appid）",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "minified": true
+  },
+  "compileType": "game",
+  "libVersion": "3.7.0",
+  "appid": "REPLACE_WITH_YOUR_WECHAT_MINIGAME_APPID",
+  "projectname": "fanmian-fangkuai"
+}

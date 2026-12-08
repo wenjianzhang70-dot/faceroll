@@ -1,0 +1,24 @@
+{
+  "name": "fanmian-fangkuai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "翻面方块 — 面向微信/抖音/小红书小游戏与 TapTap 的 9:16 竖屏 3D 网格翻滚属性解谜游戏",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  }
+}
