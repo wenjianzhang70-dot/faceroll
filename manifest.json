@@ -1,0 +1,27 @@
+{
+  "name": "翻面方块 · FaceRoll",
+  "short_name": "翻面方块",
+  "description": "一款治愈低多边形 3D 网格翻滚属性解谜游戏：通过纯 90° 翻滚将木、铁、弹、火、冰五种元素面翻至底面，破解 24 座浮空圣殿与无限试炼。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#e9e4df",
+  "theme_color": "#6b8eb5",
+  "lang": "zh-CN",
+  "categories": ["games", "puzzle"],
+  "icons": [
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

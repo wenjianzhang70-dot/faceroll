@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4d78a6"/>
+      <stop offset="52%" stop-color="#d49e8a"/>
+      <stop offset="100%" stop-color="#f2c4a2"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="76%" cy="22%" r="42%">
+      <stop offset="0%" stop-color="#fff6dc" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#fff6dc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="topFace" x1="120" y1="90" x2="392" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f9ddb0"/>
+      <stop offset="100%" stop-color="#cf8d4e"/>
+    </linearGradient>
+    <linearGradient id="leftFace" x1="112" y1="184" x2="256" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ea6136"/>
+      <stop offset="100%" stop-color="#9e2a16"/>
+    </linearGradient>
+    <linearGradient id="rightFace" x1="256" y1="184" x2="400" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5cc2ee"/>
+      <stop offset="100%" stop-color="#1e6292"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#sun)"/>
+  <!-- Floating island shadow -->
+  <ellipse cx="256" cy="434" rx="118" ry="20" fill="#2c1d18" fill-opacity="0.22"/>
+  <!-- Outer ceramic bevel shell -->
+  <path d="M256 76L416 168v176L256 436 96 344V168L256 76z" fill="#faf2e6" stroke="#ffffff" stroke-opacity="0.7" stroke-width="6"/>
+  <!-- Top Wood Face -->
+  <path d="M256 104L388 180 256 256 124 180 256 104z" fill="url(#topFace)"/>
+  <path d="M256 144l40 24-40 24-40-24 40-24z" fill="#fff4dd" fill-opacity="0.88"/>
+  <!-- Left Fire Face -->
+  <path d="M124 180l132 76v150L124 330V180z" fill="url(#leftFace)"/>
+  <circle cx="190" cy="292" r="24" fill="#ffe6a0"/>
+  <path d="M190 250v84M154 272l72 40M226 272l-72 40" stroke="#ffd878" stroke-width="10" stroke-linecap="round" stroke-opacity="0.85"/>
+  <!-- Right Ice Face -->
+  <path d="M388 180L256 256v150l132-76V180z" fill="url(#rightFace)"/>
+  <path d="M322 252v80M287 272l70 40M357 272l-70 40" stroke="#effcff" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="322" cy="292" r="11" fill="#ffffff"/>
+</svg>
