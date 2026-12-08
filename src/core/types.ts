@@ -185,6 +185,8 @@ export interface EndlessProgress {
 
 export type SaveData = Record<number, LevelProgress>;
 
+export type Locale = 'zh' | 'en';
+
 export interface GameSettings {
   readonly bgmEnabled: boolean;
   readonly sfxEnabled: boolean;
@@ -193,6 +195,7 @@ export interface GameSettings {
   readonly hapticsEnabled: boolean;
   readonly highDpi: boolean;
   readonly hasSeenOnboarding: boolean;
+  readonly locale?: Locale;
 }
 
 export interface CareerStats {

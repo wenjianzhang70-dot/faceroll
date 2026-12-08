@@ -1,18 +1,19 @@
 import { computeAchievements } from '../core/achievements';
+import { getFaceMeta, localizeChapter, localizeLevel } from '../core/i18n';
 import { LEVELS } from '../core/levels';
-import {
-  FACE_META,
-  type AppScreen,
-  type CareerStats,
-  type CubeFaces,
-  type DailyQuota,
-  type Direction,
-  type EndlessProgress,
-  type FaceType,
-  type GameMode,
-  type GameSettings,
-  type LevelDef,
-  type SaveData,
+import type {
+  AppScreen,
+  CareerStats,
+  CubeFaces,
+  DailyQuota,
+  Direction,
+  EndlessProgress,
+  FaceType,
+  GameMode,
+  GameSettings,
+  LevelDef,
+  Locale,
+  SaveData,
 } from '../core/types';
 import { THEMES } from '../render/themes';
 
@@ -34,6 +35,7 @@ export interface HudCallbacks {
   onChangeSfxVolume(vol01: number): void;
   onToggleHaptics(): void;
   onSetHighDpi(enabled: boolean): void;
+  onSetLocale(locale: Locale): void;
   onResetProgress(): void;
   onUiSound(kind: 'tap' | 'switch_on' | 'switch_off' | 'sheet_open' | 'sheet_close'): void;
   onStarChime(starIndex: 1 | 2 | 3): void;
@@ -43,9 +45,7 @@ export interface HudCallbacks {
 
 type SheetId = 'pause' | 'levels' | 'settings' | 'guide' | 'achievements' | 'about';
 
-// 统一 SF-Symbols 风格精致矢量 SVG 图标集（零系统 emoji，1.8px 圆角描边）
 const SVG = {
-  // 品牌等轴立体翻面方块徽标
   logoCube: `<svg viewBox="0 0 48 48" fill="none">
     <defs>
       <linearGradient id="gTop" x1="8" y1="6" x2="40" y2="24" gradientUnits="userSpaceOnUse">
@@ -131,20 +131,19 @@ function renderMiniStars(stars: number): string {
 export class GameHud {
   private root: HTMLElement;
   private cb: HudCallbacks;
+  private locale: Locale;
 
   private screen: AppScreen = 'title';
   private activeSheet: SheetId | null = null;
   private resetArmed = false;
   private resetArmTimer = 0;
 
-  // Title screen refs
   private titlePlayBtn!: HTMLButtonElement;
   private titlePlayLabel!: HTMLElement;
   private titleProgressEl!: HTMLElement;
   private titleAudioSwapEl!: HTMLElement;
   private titleAudioLabelEl!: HTMLElement;
 
-  // Playing HUD refs
   private levelNumEl!: HTMLElement;
   private levelNameEl!: HTMLElement;
   private stepsOdoEl!: HTMLElement;
@@ -169,14 +168,12 @@ export class GameHud {
   private netWest!: HTMLButtonElement;
   private netEast!: HTMLButtonElement;
 
-  // Sheets & Modals
   private sheets!: Record<SheetId, HTMLElement>;
   private levelSheetBody!: HTMLElement;
   private achSheetBody!: HTMLElement;
   private victoryBackdrop!: HTMLElement;
   private victoryCard!: HTMLElement;
 
-  // Settings controls
   private nowPlayingTrackEl!: HTMLElement;
   private eqBarsEl!: HTMLElement;
   private bgmSwitch!: HTMLButtonElement;
@@ -188,6 +185,8 @@ export class GameHud {
   private sfxVolValEl!: HTMLElement;
   private qHighBtn!: HTMLButtonElement;
   private qEcoBtn!: HTMLButtonElement;
+  private langZhBtn!: HTMLButtonElement;
+  private langEnBtn!: HTMLButtonElement;
   private resetDataBtn!: HTMLButtonElement;
 
   private prevSteps = 0;
@@ -196,11 +195,42 @@ export class GameHud {
   private islandResetTimer = 0;
   private starTimers: number[] = [];
 
-  constructor(root: HTMLElement, callbacks: HudCallbacks) {
+  constructor(root: HTMLElement, callbacks: HudCallbacks, initialLocale: Locale = 'zh') {
     this.root = root;
     this.cb = callbacks;
+    this.locale = initialLocale;
+    this.applyDocumentLocale();
     this.buildDom();
     window.addEventListener('keydown', this.handleModalKey);
+  }
+
+  private applyDocumentLocale(): void {
+    document.documentElement.lang = this.locale === 'en' ? 'en' : 'zh-CN';
+    document.title =
+      this.locale === 'en' ? 'FaceRoll · 3D Elemental Cube Puzzle' : '翻面方块 · 立体属性解谜';
+    const canvas = document.getElementById('canvas-container');
+    if (canvas) {
+      canvas.setAttribute('aria-label', this.locale === 'en' ? '3D Puzzle Board' : '游戏立体棋盘');
+    }
+  }
+
+  setLocale(nextLocale: Locale): void {
+    if (this.locale === nextLocale) return;
+    const prevScreen = this.screen;
+    const prevSheet = this.activeSheet;
+    this.locale = nextLocale;
+    this.prevFacesKey = '';
+    this.applyDocumentLocale();
+    this.buildDom();
+    this.screen = prevScreen;
+    this.root.setAttribute('data-screen', prevScreen);
+    if (prevSheet) {
+      this.activeSheet = prevSheet;
+      for (const [k, el] of Object.entries(this.sheets) as [SheetId, HTMLElement][]) {
+        el.setAttribute('data-open', k === prevSheet ? 'true' : 'false');
+      }
+      this.root.setAttribute('data-modal-open', 'true');
+    }
   }
 
   private handleModalKey = (e: KeyboardEvent): void => {
@@ -252,33 +282,37 @@ export class GameHud {
   }
 
   private buildDom(): void {
-    this.root.setAttribute('data-screen', 'title');
+    const en = this.locale === 'en';
+    this.root.setAttribute('data-screen', this.screen);
     this.root.setAttribute('data-modal-open', 'false');
+    this.root.setAttribute('data-locale', this.locale);
+
+    const woodMeta = getFaceMeta('wood', this.locale);
 
     this.root.innerHTML = `
       <!-- ================= 实时 3D 开始界面（封面） ================= -->
-      <div class="title-screen" id="screen-title" aria-label="开始界面">
+      <div class="title-screen" id="screen-title" aria-label="${en ? 'Title Screen' : '开始界面'}">
         <div class="title-topbar">
-          <button class="cadpa-pill glass-pill tappable" id="btn-title-cadpa" type="button" title="适龄提示与合规说明">
-            <span class="cadpa-dot">8+</span>
-            <span>适龄提示</span>
+          <button class="cadpa-pill glass-pill tappable" id="btn-title-cadpa" type="button" title="${en ? 'About & Age Rating' : '适龄提示与合规说明'}">
+            <span class="cadpa-dot">${en ? 'E' : '8+'}</span>
+            <span>${en ? 'All Ages' : '适龄提示'}</span>
           </button>
-          <button class="title-audio-btn glass-pill tappable" id="btn-title-audio" type="button" title="开启或静音游戏配乐">
+          <button class="title-audio-btn glass-pill tappable" id="btn-title-audio" type="button" title="${en ? 'Toggle Audio' : '开启或静音游戏配乐'}">
             <span class="t-icon-swap" id="title-audio-swap" data-state="on">
               ${SVG.speakerOn}
               ${SVG.speakerOff}
             </span>
-            <span id="title-audio-label">原声配乐</span>
+            <span id="title-audio-label">${en ? 'Music On' : '原声配乐'}</span>
           </button>
         </div>
 
         <div class="title-hero">
           <div class="title-emblem">${SVG.logoCube}</div>
-          <h1 class="title-heading">翻面方块</h1>
-          <p class="title-sub">FACEROLL · 立体属性解谜</p>
+          <h1 class="title-heading">${en ? 'FaceRoll' : '翻面方块'}</h1>
+          <p class="title-sub">${en ? '3D ELEMENTAL CUBE PUZZLE' : 'FACEROLL · 立体属性解谜'}</p>
           <div class="title-progress-pill glass-pill" id="title-progress-pill">
             ${SVG.starFill}
-            <span id="title-progress-text">24 关匠心圣殿 · 无限试炼</span>
+            <span id="title-progress-text">${en ? '24 Handcrafted Levels · Endless Trial' : '24 关匠心圣殿 · 无限试炼'}</span>
           </div>
         </div>
 
@@ -288,42 +322,46 @@ export class GameHud {
           <div class="title-action-card glass-pill">
             <button class="title-play-btn tappable" id="btn-title-play" type="button">
               ${SVG.play}
-              <span id="title-play-label">开始冒险</span>
+              <span id="title-play-label">${en ? 'Start Adventure' : '开始冒险'}</span>
             </button>
 
             <div class="title-mid-row">
               <button class="title-sec-btn tappable" id="btn-title-levels" type="button">
                 ${SVG.grid}
-                <span>关卡选择</span>
+                <span>${en ? 'Levels' : '关卡选择'}</span>
               </button>
               <button class="title-sec-btn endless-btn tappable" id="btn-title-endless" type="button">
                 ${SVG.infinity}
-                <span>无尽试炼</span>
+                <span>${en ? 'Endless' : '无尽试炼'}</span>
               </button>
             </div>
 
             <div class="title-util-row">
               <button class="title-mini-btn tappable" id="btn-title-guide" type="button">
                 ${SVG.book}
-                <span>图鉴</span>
+                <span>${en ? 'Guide' : '图鉴'}</span>
               </button>
               <button class="title-mini-btn tappable" id="btn-title-ach" type="button">
                 ${SVG.trophy}
-                <span>战绩</span>
+                <span>${en ? 'Stats' : '战绩'}</span>
               </button>
               <button class="title-mini-btn tappable" id="btn-title-settings" type="button">
                 ${SVG.sliders}
-                <span>设置</span>
+                <span>${en ? 'Settings' : '设置'}</span>
               </button>
               <button class="title-mini-btn tappable" id="btn-title-about" type="button">
                 ${SVG.info}
-                <span>关于</span>
+                <span>${en ? 'About' : '关于'}</span>
               </button>
             </div>
           </div>
 
           <div class="title-compliance">
-            健康游戏忠告：抵制不良游戏，拒绝盗版游戏 · 合理安排时间 · v1.1.0
+            ${
+              en
+                ? 'FaceRoll · Original 3D Puzzle & Adaptive Soundtrack · v1.2.0'
+                : '健康游戏忠告：抵制不良游戏，拒绝盗版游戏 · 合理安排时间 · v1.2.0'
+            }
           </div>
         </div>
       </div>
@@ -331,42 +369,42 @@ export class GameHud {
       <!-- ================= 局内顶部 HUD ================= -->
       <div class="top-zone hud-chrome">
         <div class="top-nav">
-          <button class="nav-menu-btn glass-pill tappable" id="btn-open-pause" type="button" title="暂停菜单 (Esc)" aria-label="暂停菜单">
+          <button class="nav-menu-btn glass-pill tappable" id="btn-open-pause" type="button" title="${en ? 'Pause Menu (Esc)' : '暂停菜单 (Esc)'}" aria-label="${en ? 'Pause Menu' : '暂停菜单'}">
             ${SVG.pause}
           </button>
 
-          <button class="level-trigger glass-pill tappable" id="btn-open-levels" type="button" title="选择关卡">
+          <button class="level-trigger glass-pill tappable" id="btn-open-levels" type="button" title="${en ? 'Select Level' : '选择关卡'}">
             <span class="level-num-pill" id="hud-lvl-num">1</span>
-            <span class="level-name-txt" id="hud-lvl-name">初遇方寸</span>
+            <span class="level-name-txt" id="hud-lvl-name">${en ? 'First Roll' : '初遇方寸'}</span>
             ${SVG.chevronDown}
           </button>
 
           <div class="top-right-group">
-            <div class="steps-capsule glass-pill" title="当前步数 / 三星最优步数">
+            <div class="steps-capsule glass-pill" title="${en ? 'Moves / 3-Star Par' : '当前步数 / 三星最优步数'}">
               <span class="t-odo" id="hud-steps-odo"><span class="t-odo-slot"><span class="t-odo-digit">0</span></span></span>
               <span class="steps-divider">/</span>
               <span class="steps-par">${SVG.starFill}<span id="hud-par">4</span></span>
             </div>
 
             <div class="utility-capsule glass-pill">
-              <button class="util-btn tappable" id="btn-audio-quick" type="button" title="一键静音或开启声音">
+              <button class="util-btn tappable" id="btn-audio-quick" type="button" title="${en ? 'Mute / Unmute' : '一键静音或开启声音'}">
                 <span class="t-icon-swap" id="audio-icon-swap" data-state="on">
                   ${SVG.speakerOn}
                   ${SVG.speakerOff}
                 </span>
               </button>
               <span class="util-sep" aria-hidden="true"></span>
-              <button class="util-btn tappable" id="btn-open-settings" type="button" title="声音、画质与设置">
+              <button class="util-btn tappable" id="btn-open-settings" type="button" title="${en ? 'Audio, Graphics & Language' : '声音、画质与设置'}">
                 ${SVG.sliders}
               </button>
             </div>
           </div>
         </div>
 
-        <div class="segmented-control glass-pill" id="mode-segmented" data-mode="campaign" role="tablist" aria-label="游戏模式">
+        <div class="segmented-control glass-pill" id="mode-segmented" data-mode="campaign" role="tablist" aria-label="${en ? 'Game Mode' : '游戏模式'}">
           <span class="seg-thumb" aria-hidden="true"></span>
-          <button class="seg-btn" id="tab-campaign" data-mode="campaign" type="button" role="tab">主线 24关</button>
-          <button class="seg-btn" id="tab-endless" data-mode="endless" type="button" role="tab">∞ 无尽试炼</button>
+          <button class="seg-btn" id="tab-campaign" data-mode="campaign" type="button" role="tab">${en ? '24 Levels' : '主线 24关'}</button>
+          <button class="seg-btn" id="tab-endless" data-mode="endless" type="button" role="tab">${en ? '∞ Endless' : '∞ 无尽试炼'}</button>
         </div>
 
         <div class="dynamic-island" id="hud-island" data-tone="subtitle" role="status" aria-live="polite">
@@ -379,34 +417,34 @@ export class GameHud {
       <div class="hud-chrome" style="display:flex;flex-direction:column;width:100%;pointer-events:none;">
         <div class="coach-hint" id="coach-hint" data-visible="false">
           ${SVG.swipe}
-          <span>滑动棋盘或点按左下罗盘翻滚方块</span>
+          <span>${en ? 'Swipe, use Arrow/WASD keys, or tap compass to roll' : '滑动棋盘或点按左下罗盘翻滚方块'}</span>
         </div>
 
         <div class="bottom-dock glass-pill">
-          <div class="cube-compass" aria-label="正方体六面翻滚罗盘">
-            <div class="top-face-corner face-wood" id="net-top-corner" title="当前朝上顶面">
-              <span class="tf-k">顶</span>
-              <span class="tf-v">木</span>
+          <div class="cube-compass" aria-label="${en ? '6-Face Cube Compass' : '正方体六面翻滚罗盘'}">
+            <div class="top-face-corner face-wood" id="net-top-corner" title="${en ? 'Current Top Face' : '当前朝上顶面'}">
+              <span class="tf-k">${en ? 'TOP' : '顶'}</span>
+              <span class="tf-v">${woodMeta.shortLabel}</span>
             </div>
 
-            <button class="net-tile tappable face-wood" id="net-north" style="grid-column:2;grid-row:1;" type="button" title="向上翻滚 (W / ↑)">
-              ${SVG.faceWood}<span class="lbl">木</span>
+            <button class="net-tile tappable face-wood" id="net-north" style="grid-column:2;grid-row:1;" type="button" title="${en ? 'Roll Up (W / ↑)' : '向上翻滚 (W / ↑)'}">
+              ${SVG.faceWood}<span class="lbl">${woodMeta.shortLabel}</span>
             </button>
 
-            <button class="net-tile tappable face-wood" id="net-west" style="grid-column:1;grid-row:2;" type="button" title="向左翻滚 (A / ←)">
-              ${SVG.faceWood}<span class="lbl">木</span>
+            <button class="net-tile tappable face-wood" id="net-west" style="grid-column:1;grid-row:2;" type="button" title="${en ? 'Roll Left (A / ←)' : '向左翻滚 (A / ←)'}">
+              ${SVG.faceWood}<span class="lbl">${woodMeta.shortLabel}</span>
             </button>
 
-            <div class="net-tile center-tile face-wood" id="net-center" style="grid-column:2;grid-row:2;" title="当前接触地面底面">
-              ${SVG.faceWood}<span class="lbl">底面</span>
+            <div class="net-tile center-tile face-wood" id="net-center" style="grid-column:2;grid-row:2;" title="${en ? 'Current Bottom Face' : '当前接触地面底面'}">
+              ${SVG.faceWood}<span class="lbl">${en ? woodMeta.shortLabel : '底面'}</span>
             </div>
 
-            <button class="net-tile tappable face-wood" id="net-east" style="grid-column:3;grid-row:2;" type="button" title="向右翻滚 (D / →)">
-              ${SVG.faceWood}<span class="lbl">木</span>
+            <button class="net-tile tappable face-wood" id="net-east" style="grid-column:3;grid-row:2;" type="button" title="${en ? 'Roll Right (D / →)' : '向右翻滚 (D / →)'}">
+              ${SVG.faceWood}<span class="lbl">${woodMeta.shortLabel}</span>
             </button>
 
-            <button class="net-tile tappable face-wood" id="net-south" style="grid-column:2;grid-row:3;" type="button" title="向下翻滚 (S / ↓)">
-              ${SVG.faceWood}<span class="lbl">木</span>
+            <button class="net-tile tappable face-wood" id="net-south" style="grid-column:2;grid-row:3;" type="button" title="${en ? 'Roll Down (S / ↓)' : '向下翻滚 (S / ↓)'}">
+              ${SVG.faceWood}<span class="lbl">${woodMeta.shortLabel}</span>
             </button>
           </div>
 
@@ -414,19 +452,19 @@ export class GameHud {
 
           <div class="dock-actions">
             <div class="dock-row">
-              <button class="dock-btn tappable is-disabled" id="btn-undo" type="button" title="撤回一步 (Z)">
-                ${SVG.undo}<span>撤回</span>
+              <button class="dock-btn tappable is-disabled" id="btn-undo" type="button" title="${en ? 'Undo Move (Z)' : '撤回一步 (Z)'}">
+                ${SVG.undo}<span>${en ? 'Undo' : '撤回'}</span>
               </button>
-              <button class="dock-btn hint-btn tappable" id="btn-hint" type="button" title="实时计算最优下一步 (H)">
-                ${SVG.hint}<span>提示</span><span class="quota-pill" id="badge-hint-quota" style="display:none;"></span>
+              <button class="dock-btn hint-btn tappable" id="btn-hint" type="button" title="${en ? 'Optimal Next Move Hint (H)' : '实时计算最优下一步 (H)'}">
+                ${SVG.hint}<span>${en ? 'Hint' : '提示'}</span><span class="quota-pill" id="badge-hint-quota" style="display:none;"></span>
               </button>
             </div>
             <div class="dock-row">
-              <button class="dock-btn compact-row reroll-btn tappable" id="btn-reroll" type="button" title="生成同层全新机关岛" style="display:none;">
-                ${SVG.reroll}<span>换题</span><span class="quota-pill" id="badge-reroll-quota" style="display:none;"></span>
+              <button class="dock-btn compact-row reroll-btn tappable" id="btn-reroll" type="button" title="${en ? 'Generate New Solvable Puzzle' : '生成同层全新机关岛'}" style="display:none;">
+                ${SVG.reroll}<span>${en ? 'New' : '换题'}</span><span class="quota-pill" id="badge-reroll-quota" style="display:none;"></span>
               </button>
-              <button class="dock-btn compact-row tappable" id="btn-reset" type="button" title="重新开始本关 (R)">
-                ${SVG.reset}<span id="lbl-reset">重开本关</span>
+              <button class="dock-btn compact-row tappable" id="btn-reset" type="button" title="${en ? 'Restart Level (R)' : '重新开始本关 (R)'}">
+                ${SVG.reset}<span id="lbl-reset">${en ? 'Reset' : '重开本关'}</span>
               </button>
             </div>
           </div>
@@ -435,35 +473,35 @@ export class GameHud {
 
       <!-- ================= iOS 暂停与快捷菜单抽屉 ================= -->
       <div class="sheet-backdrop" id="sheet-pause" data-open="false">
-        <div class="ios-sheet" role="dialog" aria-label="暂停菜单">
+        <div class="ios-sheet" role="dialog" aria-label="${en ? 'Pause Menu' : '暂停菜单'}">
           <div class="sheet-grabber"></div>
           <div class="sheet-header">
             <div>
-              <h2 class="sheet-title">游戏已暂停</h2>
-              <p class="sheet-sub" id="pause-subtitle">随时调整声音、切换关卡或返回主菜单</p>
+              <h2 class="sheet-title">${en ? 'Paused' : '游戏已暂停'}</h2>
+              <p class="sheet-sub" id="pause-subtitle">${en ? 'Adjust audio, switch levels, or return to title' : '随时调整声音、切换关卡或返回主菜单'}</p>
             </div>
-            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="关闭">
+            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="${en ? 'Close' : '关闭'}">
               ${SVG.close}
             </button>
           </div>
           <div class="pause-menu-stack">
             <button class="pause-action-btn primary tappable" id="btn-pause-resume" type="button">
-              ${SVG.play}<span>继续解谜</span>
+              ${SVG.play}<span>${en ? 'Resume' : '继续解谜'}</span>
             </button>
             <button class="pause-action-btn tappable" id="btn-pause-restart" type="button">
-              ${SVG.reset}<span>重新开始本关</span>
+              ${SVG.reset}<span>${en ? 'Restart Level' : '重新开始本关'}</span>
             </button>
             <button class="pause-action-btn tappable" id="btn-pause-levels" type="button">
-              ${SVG.grid}<span>选择其他关卡</span>
+              ${SVG.grid}<span>${en ? 'Select Level' : '选择其他关卡'}</span>
             </button>
             <button class="pause-action-btn tappable" id="btn-pause-settings" type="button">
-              ${SVG.sliders}<span>音乐与画质设置</span>
+              ${SVG.sliders}<span>${en ? 'Audio & Settings' : '音乐与画质设置'}</span>
             </button>
             <button class="pause-action-btn tappable" id="btn-pause-guide" type="button">
-              ${SVG.book}<span>元素与机关图鉴</span>
+              ${SVG.book}<span>${en ? 'Element Guide' : '元素与机关图鉴'}</span>
             </button>
             <button class="pause-action-btn subtle-danger tappable" id="btn-pause-home" type="button">
-              ${SVG.home}<span>返回开始界面</span>
+              ${SVG.home}<span>${en ? 'Title Screen' : '返回开始界面'}</span>
             </button>
           </div>
         </div>
@@ -471,14 +509,14 @@ export class GameHud {
 
       <!-- ================= iOS 选关底部抽屉 ================= -->
       <div class="sheet-backdrop" id="sheet-levels" data-open="false">
-        <div class="ios-sheet" role="dialog" aria-label="选择关卡">
+        <div class="ios-sheet" role="dialog" aria-label="${en ? 'Level Select' : '选择关卡'}">
           <div class="sheet-grabber"></div>
           <div class="sheet-header">
             <div>
-              <h2 class="sheet-title">关卡与试炼</h2>
-              <p class="sheet-sub" id="sheet-stars-summary">主线 0 / 72 ★</p>
+              <h2 class="sheet-title">${en ? 'Levels & Trials' : '关卡与试炼'}</h2>
+              <p class="sheet-sub" id="sheet-stars-summary">${en ? 'Campaign 0 / 72 ★' : '主线 0 / 72 ★'}</p>
             </div>
-            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="关闭">
+            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="${en ? 'Close' : '关闭'}">
               ${SVG.close}
             </button>
           </div>
@@ -488,22 +526,22 @@ export class GameHud {
 
       <!-- ================= iOS 音乐、画质与设置抽屉 ================= -->
       <div class="sheet-backdrop" id="sheet-settings" data-open="false">
-        <div class="ios-sheet" role="dialog" aria-label="音乐与系统设置">
+        <div class="ios-sheet" role="dialog" aria-label="${en ? 'Settings' : '音乐与系统设置'}">
           <div class="sheet-grabber"></div>
           <div class="sheet-header">
             <div>
-              <h2 class="sheet-title">声景与系统设置</h2>
-              <p class="sheet-sub">原创实时动态配乐 · 独立混音总线</p>
+              <h2 class="sheet-title">${en ? 'Audio & Settings' : '声景与系统设置'}</h2>
+              <p class="sheet-sub">${en ? 'Adaptive Live Soundtrack · Independent Buses' : '原创实时动态配乐 · 独立混音总线'}</p>
             </div>
-            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="关闭">
+            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="${en ? 'Close' : '关闭'}">
               ${SVG.close}
             </button>
           </div>
           <div class="sheet-scroll">
             <div class="now-playing-bar">
               <div class="np-meta">
-                <span class="np-label">正在演奏 · 自适应主题曲</span>
-                <span class="np-track" id="np-track-title">《方寸圣殿序曲》</span>
+                <span class="np-label">${en ? 'NOW PLAYING · ADAPTIVE SUITE' : '正在演奏 · 自适应主题曲'}</span>
+                <span class="np-track" id="np-track-title">${this.cb.getNowPlayingTitle()}</span>
               </div>
               <div class="eq-bars" id="np-eq-bars" data-paused="false" aria-hidden="true">
                 <span></span><span></span><span></span>
@@ -512,57 +550,64 @@ export class GameHud {
 
             <div class="settings-group">
               <div class="setting-row">
-                <span>动态背景音乐</span>
+                <span>${en ? 'Adaptive Music' : '动态背景音乐'}</span>
                 <button class="ios-switch" id="sw-bgm" type="button" role="switch" aria-checked="true">
                   <span class="ios-switch-knob"></span>
                 </button>
               </div>
               <div class="slider-row">
-                <input class="ios-slider" id="rng-bgm" type="range" min="0" max="100" value="78" aria-label="背景音乐音量" />
+                <input class="ios-slider" id="rng-bgm" type="range" min="0" max="100" value="78" aria-label="${en ? 'Music Volume' : '背景音乐音量'}" />
                 <span class="slider-val" id="val-bgm">78%</span>
               </div>
               <div class="setting-row">
-                <span>物理材质与界面音效</span>
+                <span>${en ? 'Material & UI Sound Effects' : '物理材质与界面音效'}</span>
                 <button class="ios-switch" id="sw-sfx" type="button" role="switch" aria-checked="true">
                   <span class="ios-switch-knob"></span>
                 </button>
               </div>
               <div class="slider-row">
-                <input class="ios-slider" id="rng-sfx" type="range" min="0" max="100" value="85" aria-label="音效音量" />
+                <input class="ios-slider" id="rng-sfx" type="range" min="0" max="100" value="85" aria-label="${en ? 'SFX Volume' : '音效音量'}" />
                 <span class="slider-val" id="val-sfx">85%</span>
               </div>
             </div>
 
             <div class="settings-group">
               <div class="setting-row">
-                <span>翻滚触感震动</span>
+                <span>${en ? 'Haptic Feedback' : '翻滚触感震动'}</span>
                 <button class="ios-switch" id="sw-haptics" type="button" role="switch" aria-checked="true">
                   <span class="ios-switch-knob"></span>
                 </button>
               </div>
               <div class="setting-row">
-                <span>画面分辨率档位</span>
-                <div class="quality-pills" role="group" aria-label="画质档位">
-                  <button class="q-btn active" id="btn-q-high" type="button">高清 2x</button>
-                  <button class="q-btn" id="btn-q-eco" type="button">省电 1.5x</button>
+                <span>${en ? 'Render Quality' : '画面分辨率档位'}</span>
+                <div class="quality-pills" role="group" aria-label="${en ? 'Quality' : '画质档位'}">
+                  <button class="q-btn active" id="btn-q-high" type="button">${en ? 'HD 2x' : '高清 2x'}</button>
+                  <button class="q-btn" id="btn-q-eco" type="button">${en ? 'Eco 1.5x' : '省电 1.5x'}</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span>${en ? 'Language' : '界面语言'}</span>
+                <div class="quality-pills" role="group" aria-label="Language">
+                  <button class="q-btn ${en ? '' : 'active'}" id="btn-lang-zh" type="button">中文</button>
+                  <button class="q-btn ${en ? 'active' : ''}" id="btn-lang-en" type="button">English</button>
                 </div>
               </div>
             </div>
 
             <div class="settings-group">
               <button class="sheet-link-row tappable" id="btn-set-guide" type="button">
-                <span>玩法与元素图鉴</span>${SVG.chevronRight}
+                <span>${en ? 'Element & Mechanism Guide' : '玩法与元素图鉴'}</span>${SVG.chevronRight}
               </button>
               <button class="sheet-link-row tappable" id="btn-set-ach" type="button">
-                <span>荣誉战绩与成就</span>${SVG.chevronRight}
+                <span>${en ? 'Stats & Achievements' : '荣誉战绩与成就'}</span>${SVG.chevronRight}
               </button>
               <button class="sheet-link-row tappable" id="btn-set-about" type="button">
-                <span>关于、适龄提示与隐私说明</span>${SVG.chevronRight}
+                <span>${en ? 'About & Privacy' : '关于、适龄提示与隐私说明'}</span>${SVG.chevronRight}
               </button>
             </div>
 
             <button class="pause-action-btn subtle-danger tappable" id="btn-reset-progress" type="button">
-              重置全部游戏进度
+              ${en ? 'Reset All Progress' : '重置全部游戏进度'}
             </button>
           </div>
         </div>
@@ -570,36 +615,41 @@ export class GameHud {
 
       <!-- ================= iOS 玩法与元素图鉴抽屉 ================= -->
       <div class="sheet-backdrop" id="sheet-guide" data-open="false">
-        <div class="ios-sheet" role="dialog" aria-label="玩法与元素图鉴">
+        <div class="ios-sheet" role="dialog" aria-label="${en ? 'Element Guide' : '玩法与元素图鉴'}">
           <div class="sheet-grabber"></div>
           <div class="sheet-header">
             <div>
-              <h2 class="sheet-title">玩法与元素图鉴</h2>
-              <p class="sheet-sub">单指四向滑动、点击罗盘或方向键翻滚正方体</p>
+              <h2 class="sheet-title">${en ? 'Element Guide' : '玩法与元素图鉴'}</h2>
+              <p class="sheet-sub">${en ? 'Swipe, use Arrow/WASD keys, or tap the compass to roll' : '单指四向滑动、点击罗盘或方向键翻滚正方体'}</p>
             </div>
-            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="关闭">
+            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="${en ? 'Close' : '关闭'}">
               ${SVG.close}
             </button>
           </div>
           <div class="sheet-scroll">
             <div class="guide-list">
               ${(['wood', 'iron', 'spring', 'fire', 'ice'] as const)
-                .map(
-                  (f) => `
+                .map((f) => {
+                  const meta = getFaceMeta(f, this.locale);
+                  return `
                 <div class="guide-row">
                   <div class="guide-badge ${faceClass(f)}">${faceIconSvg(f)}</div>
                   <div class="guide-copy">
-                    <strong>${FACE_META[f].label}</strong>
-                    ${FACE_META[f].desc}
+                    <strong>${meta.label}</strong>
+                    ${meta.desc}
                   </div>
-                </div>`,
-                )
+                </div>`;
+                })
                 .join('')}
               <div class="guide-row">
                 <div class="guide-badge face-ice">${SVG.faceIce}</div>
                 <div class="guide-copy">
-                  <strong>光滑冰道与能量弧线</strong>
-                  踩上光滑冰面保持底面朝向直滑；浮岛发光弧线连接重压开关/火盆与其控制的石门或火焰桥
+                  <strong>${en ? 'Smooth Ice & Energy Arcs' : '光滑冰道与能量弧线'}</strong>
+                  ${
+                    en
+                      ? 'Glide straight across smooth ice while keeping your bottom face intact. Glowing arcs link switches and braziers to their matching gates or fire bridges.'
+                      : '踩上光滑冰面保持底面朝向直滑；浮岛发光弧线连接重压开关/火盆与其控制的石门或火焰桥'
+                  }
                 </div>
               </div>
             </div>
@@ -609,14 +659,14 @@ export class GameHud {
 
       <!-- ================= iOS 荣誉战绩与成就抽屉 ================= -->
       <div class="sheet-backdrop" id="sheet-achievements" data-open="false">
-        <div class="ios-sheet" role="dialog" aria-label="荣誉战绩与成就">
+        <div class="ios-sheet" role="dialog" aria-label="${en ? 'Stats & Achievements' : '荣誉战绩与成就'}">
           <div class="sheet-grabber"></div>
           <div class="sheet-header">
             <div>
-              <h2 class="sheet-title">荣誉战绩</h2>
-              <p class="sheet-sub" id="ach-summary-sub">已解锁 0 / 8 项成就</p>
+              <h2 class="sheet-title">${en ? 'Achievements' : '荣誉战绩'}</h2>
+              <p class="sheet-sub" id="ach-summary-sub">${en ? 'Unlocked 0 / 8 achievements' : '已解锁 0 / 8 项成就'}</p>
             </div>
-            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="关闭">
+            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="${en ? 'Close' : '关闭'}">
               ${SVG.close}
             </button>
           </div>
@@ -626,14 +676,14 @@ export class GameHud {
 
       <!-- ================= iOS 关于与上架合规抽屉 ================= -->
       <div class="sheet-backdrop" id="sheet-about" data-open="false">
-        <div class="ios-sheet" role="dialog" aria-label="关于与合规说明">
+        <div class="ios-sheet" role="dialog" aria-label="${en ? 'About & Privacy' : '关于与合规说明'}">
           <div class="sheet-grabber"></div>
           <div class="sheet-header">
             <div>
-              <h2 class="sheet-title">关于与合规说明</h2>
-              <p class="sheet-sub">翻面方块 FaceRoll · 正式上架版</p>
+              <h2 class="sheet-title">${en ? 'About & Privacy' : '关于与合规说明'}</h2>
+              <p class="sheet-sub">${en ? 'FaceRoll · Release Build' : '翻面方块 FaceRoll · 正式上架版'}</p>
             </div>
-            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="关闭">
+            <button class="sheet-close-btn tappable" data-close-sheet type="button" aria-label="${en ? 'Close' : '关闭'}">
               ${SVG.close}
             </button>
           </div>
@@ -643,39 +693,53 @@ export class GameHud {
                 ${SVG.logoCube}
               </div>
               <div>
-                <div style="font-size:16px;font-weight:700;">翻面方块 · FaceRoll</div>
+                <div style="font-size:16px;font-weight:700;">${en ? 'FaceRoll · 3D Cube Puzzle' : '翻面方块 · FaceRoll'}</div>
                 <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">
-                  版本 v1.1.0 · 24 关主线 + BFS 实证无尽试炼
+                  ${en ? 'Version v1.2.0 · 24 Campaign Levels + Verified Endless Mode' : '版本 v1.2.0 · 24 关主线 + BFS 实证无尽试炼'}
                 </div>
               </div>
             </div>
 
+            ${
+              en
+                ? `
+            <div class="compliance-block">
+              <strong>Family-Friendly All Ages Puzzle</strong>
+              FaceRoll is a pure spatial logic and elemental puzzle game suitable for all ages. No violence, no loot boxes, and no mandatory sign-up required.
+            </div>
+            <div class="compliance-block">
+              <strong>Privacy & Local Storage</strong>
+              Your stars, endless floor record, and audio settings are stored locally on your device. FaceRoll does not collect personal data or run background tracking.
+            </div>
+            <div class="compliance-block">
+              <strong>Controls</strong>
+              Swipe on touchscreens, click the bottom cube compass, or use Arrow keys / WASD to roll. Press Z to undo, H for an optimal hint, R to restart, and Esc to pause.
+            </div>`
+                : `
             <div class="compliance-block">
               <strong>适龄提示（CADPA 8+）</strong>
               1）本游戏为纯空间逻辑与属性克制解谜类益智游戏，适用于年满 8 周岁及以上的用户，建议未成年人在家长监护下合理体验。<br/>
               2）游戏不含暴力血腥、恐怖惊悚及不良社交内容，不含随机抽奖与强制诱导消费。
             </div>
-
             <div class="compliance-block">
               <strong>隐私保护与离线存档声明</strong>
               本游戏为纯本地运行的益智作品：您的关卡星级、无尽纪录与声音偏好仅保存在当前设备本地存储中，不采集手机号、定位、通讯录或任何个人身份信息，零后台追踪。
             </div>
-
             <div class="compliance-block">
               <strong>健康游戏忠告</strong>
               抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。
-            </div>
+            </div>`
+            }
           </div>
         </div>
       </div>
 
       <!-- ================= 标志性过关庆祝弹窗 ================= -->
       <div class="modal-center-backdrop" id="modal-victory" data-open="false">
-        <div class="victory-card" id="modal-victory-body" role="dialog" aria-label="通关结算"></div>
+        <div class="victory-card" id="modal-victory-body" role="dialog" aria-label="${en ? 'Level Complete' : '通关结算'}"></div>
       </div>
     `;
 
-    // Query DOM refs
     this.titlePlayBtn = this.root.querySelector('#btn-title-play')!;
     this.titlePlayLabel = this.root.querySelector('#title-play-label')!;
     this.titleProgressEl = this.root.querySelector('#title-progress-text')!;
@@ -730,13 +794,14 @@ export class GameHud {
     this.sfxVolValEl = this.root.querySelector('#val-sfx')!;
     this.qHighBtn = this.root.querySelector('#btn-q-high')!;
     this.qEcoBtn = this.root.querySelector('#btn-q-eco')!;
+    this.langZhBtn = this.root.querySelector('#btn-lang-zh')!;
+    this.langEnBtn = this.root.querySelector('#btn-lang-en')!;
     this.resetDataBtn = this.root.querySelector('#btn-reset-progress')!;
 
     this.bindEvents();
   }
 
   private bindEvents(): void {
-    // Title screen controls
     this.titlePlayBtn.addEventListener('click', () => {
       this.cb.onUiSound('tap');
       this.cb.onStartAdventure();
@@ -767,7 +832,6 @@ export class GameHud {
       this.cb.onQuickMuteToggle();
     });
 
-    // Gameplay compass & dock
     this.netNorth.addEventListener('click', () => this.cb.onMove('up'));
     this.netSouth.addEventListener('click', () => this.cb.onMove('down'));
     this.netWest.addEventListener('click', () => this.cb.onMove('left'));
@@ -799,7 +863,6 @@ export class GameHud {
       this.cb.onSwitchMode('endless');
     });
 
-    // Top bar actions
     this.root.querySelector('#btn-open-pause')!.addEventListener('click', () => {
       this.openSheet('pause');
     });
@@ -813,7 +876,6 @@ export class GameHud {
       this.openSheet('settings');
     });
 
-    // Pause menu buttons
     this.root.querySelector('#btn-pause-resume')!.addEventListener('click', () => {
       this.closeAllModals();
     });
@@ -835,7 +897,6 @@ export class GameHud {
       this.cb.onReturnTitle();
     });
 
-    // Settings controls
     this.bgmSwitch.addEventListener('click', () => this.cb.onToggleBgm());
     this.sfxSwitch.addEventListener('click', () => this.cb.onToggleSfx());
     this.hapticsSwitch.addEventListener('click', () => this.cb.onToggleHaptics());
@@ -860,6 +921,15 @@ export class GameHud {
       this.cb.onSetHighDpi(false);
     });
 
+    this.langZhBtn.addEventListener('click', () => {
+      this.cb.onUiSound('tap');
+      this.cb.onSetLocale('zh');
+    });
+    this.langEnBtn.addEventListener('click', () => {
+      this.cb.onUiSound('tap');
+      this.cb.onSetLocale('en');
+    });
+
     this.root.querySelector('#btn-set-guide')!.addEventListener('click', () => {
       this.openSheet('guide');
     });
@@ -870,12 +940,14 @@ export class GameHud {
       this.openSheet('about');
     });
 
-    // 安全两步确认重置进度
     this.resetDataBtn.addEventListener('click', () => {
       if (!this.resetArmed) {
         this.resetArmed = true;
         this.resetDataBtn.classList.add('armed');
-        this.resetDataBtn.textContent = '再次点击确认清空全部进度（不可撤销）';
+        this.resetDataBtn.textContent =
+          this.locale === 'en'
+            ? 'Tap again to erase all progress'
+            : '再次点击确认清空全部进度（不可撤销）';
         this.shakeElement(this.resetDataBtn);
         window.clearTimeout(this.resetArmTimer);
         this.resetArmTimer = window.setTimeout(() => this.disarmResetButton(), 3500);
@@ -886,7 +958,6 @@ export class GameHud {
       this.cb.onResetProgress();
     });
 
-    // Backdrop & close buttons for all 6 sheets
     for (const el of Object.values(this.sheets)) {
       el.addEventListener('click', (e) => {
         if (e.target === el) this.closeAllModals();
@@ -901,7 +972,7 @@ export class GameHud {
     this.resetArmed = false;
     window.clearTimeout(this.resetArmTimer);
     this.resetDataBtn.classList.remove('armed');
-    this.resetDataBtn.textContent = '重置全部游戏进度';
+    this.resetDataBtn.textContent = this.locale === 'en' ? 'Reset All Progress' : '重置全部游戏进度';
   }
 
   setScreen(screen: AppScreen): void {
@@ -923,19 +994,31 @@ export class GameHud {
     nextLevelId: number,
     endless: EndlessProgress,
   ): void {
+    const en = this.locale === 'en';
     if (clearedCount === 0 && endless.bestFloor === 0) {
-      this.titlePlayLabel.textContent = '开始冒险';
-      this.titleProgressEl.textContent = '24 关匠心圣殿 · 无限试炼';
+      this.titlePlayLabel.textContent = en ? 'Start Adventure' : '开始冒险';
+      this.titleProgressEl.textContent = en
+        ? '24 Handcrafted Levels · Endless Trial'
+        : '24 关匠心圣殿 · 无限试炼';
     } else if (clearedCount >= LEVELS.length) {
-      this.titlePlayLabel.textContent = `重温圣殿 · 第 ${nextLevelId} 关`;
-      this.titleProgressEl.textContent = `主线 ${totalStars}/${LEVELS.length * 3} ★ · 无尽最高 ${endless.bestFloor} 层`;
+      this.titlePlayLabel.textContent = en
+        ? `Replay · Level ${nextLevelId}`
+        : `重温圣殿 · 第 ${nextLevelId} 关`;
+      this.titleProgressEl.textContent = en
+        ? `${totalStars}/${LEVELS.length * 3} ★ · Endless Best ${endless.bestFloor}F`
+        : `主线 ${totalStars}/${LEVELS.length * 3} ★ · 无尽最高 ${endless.bestFloor} 层`;
     } else {
-      this.titlePlayLabel.textContent = `继续冒险 · 第 ${nextLevelId} 关`;
-      this.titleProgressEl.textContent = `主线 ${totalStars}/${LEVELS.length * 3} ★ · 无尽最高 ${endless.bestFloor} 层`;
+      this.titlePlayLabel.textContent = en
+        ? `Continue · Level ${nextLevelId}`
+        : `继续冒险 · 第 ${nextLevelId} 关`;
+      this.titleProgressEl.textContent = en
+        ? `${totalStars}/${LEVELS.length * 3} ★ · Endless Best ${endless.bestFloor}F`
+        : `主线 ${totalStars}/${LEVELS.length * 3} ★ · 无尽最高 ${endless.bestFloor} 层`;
     }
   }
 
   syncSettings(settings: GameSettings): void {
+    const en = this.locale === 'en';
     const anyAudioOn =
       (settings.bgmEnabled && settings.bgmVolume > 0.001) ||
       (settings.sfxEnabled && settings.sfxVolume > 0.001);
@@ -954,10 +1037,18 @@ export class GameHud {
 
     this.qHighBtn.classList.toggle('active', settings.highDpi);
     this.qEcoBtn.classList.toggle('active', !settings.highDpi);
+    this.langZhBtn.classList.toggle('active', this.locale === 'zh');
+    this.langEnBtn.classList.toggle('active', this.locale === 'en');
 
     this.audioSwapEl.setAttribute('data-state', anyAudioOn ? 'on' : 'off');
     this.titleAudioSwapEl.setAttribute('data-state', bgmActive ? 'on' : 'off');
-    this.titleAudioLabelEl.textContent = bgmActive ? '原声配乐' : '音乐静音';
+    this.titleAudioLabelEl.textContent = bgmActive
+      ? en
+        ? 'Music On'
+        : '原声配乐'
+      : en
+        ? 'Muted'
+        : '音乐静音';
 
     this.nowPlayingTrackEl.textContent = this.cb.getNowPlayingTitle();
     this.eqBarsEl.setAttribute('data-paused', String(!bgmActive));
@@ -968,6 +1059,7 @@ export class GameHud {
   }
 
   syncAdQuota(hasAds: boolean, quota: DailyQuota): void {
+    const adLabel = this.locale === 'en' ? 'AD' : '广告';
     const updateBadge = (el: HTMLElement, remaining: number) => {
       if (!hasAds) {
         el.style.display = 'none';
@@ -981,7 +1073,7 @@ export class GameHud {
         el.textContent = `${remaining}`;
       } else {
         el.setAttribute('data-ad', 'true');
-        el.innerHTML = `${SVG.videoAd}<span>广告</span>`;
+        el.innerHTML = `${SVG.videoAd}<span>${adLabel}</span>`;
       }
     };
     updateBadge(this.hintQuotaBadge, quota.freeHintsLeft);
@@ -1025,7 +1117,6 @@ export class GameHud {
     el.addEventListener('animationend', () => el.classList.remove('is-shaking'), { once: true });
   }
 
-  /** Apple 里程表数字滚动：仅滚动发生变化的数位，步数增加上滚、撤回下滚 */
   private renderOdometerSteps(next: number): void {
     const prev = this.prevSteps;
     this.prevSteps = next;
@@ -1050,22 +1141,28 @@ export class GameHud {
     _campaignStars: number,
     _endless: EndlessProgress,
   ): void {
+    const en = this.locale === 'en';
     const isEndless = mode === 'endless' || Boolean(level.isEndless);
+    const loc = localizeLevel(level, this.locale);
     const palette = THEMES[level.theme];
     document.documentElement.style.setProperty('--accent', palette.accent);
     document.documentElement.style.setProperty('--accent-dark', palette.accentDark);
 
     this.levelNumEl.className = isEndless ? 'level-num-pill endless' : 'level-num-pill';
     this.levelNumEl.textContent = isEndless ? `∞${level.endlessFloor ?? 1}` : `${level.id}`;
-    this.levelNameEl.textContent = level.name;
+    this.levelNameEl.textContent = loc.name;
     this.renderOdometerSteps(steps);
     this.parValEl.textContent = `${level.parSteps}`;
 
     const pauseSub = this.root.querySelector('#pause-subtitle');
     if (pauseSub) {
       pauseSub.textContent = isEndless
-        ? `无尽试炼 · 第 ${level.endlessFloor ?? 1} 层「${level.name}」`
-        : `${level.chapter} · 第 ${level.id} 关「${level.name}」`;
+        ? en
+          ? `Endless · Floor ${level.endlessFloor ?? 1} — ${loc.name}`
+          : `无尽试炼 · 第 ${level.endlessFloor ?? 1} 层「${loc.name}」`
+        : en
+          ? `${loc.chapter} · Level ${level.id} — ${loc.name}`
+          : `${loc.chapter} · 第 ${level.id} 关「${loc.name}」`;
     }
 
     this.undoBtn.classList.toggle('is-disabled', !canUndo);
@@ -1073,14 +1170,16 @@ export class GameHud {
 
     this.rerollBtn.style.display = isEndless ? 'inline-flex' : 'none';
     const resetLbl = this.root.querySelector('#lbl-reset');
-    if (resetLbl) resetLbl.textContent = isEndless ? '重开' : '重开本关';
+    if (resetLbl) {
+      resetLbl.textContent = en ? 'Reset' : isEndless ? '重开' : '重开本关';
+    }
 
-    this.currentSubtitle = level.subtitle;
+    this.currentSubtitle = loc.subtitle;
     if (this.islandResetTimer === 0) {
       if (steps === 0) {
         this.islandEl.setAttribute('data-tone', 'subtitle');
         this.islandIconEl.style.display = 'none';
-        this.islandTextEl.textContent = level.subtitle;
+        this.islandTextEl.textContent = loc.subtitle;
       } else {
         this.islandEl.setAttribute('data-tone', 'quiet');
       }
@@ -1089,12 +1188,14 @@ export class GameHud {
   }
 
   updateCubeNet(faces: CubeFaces): void {
-    const key = `${faces.top}-${faces.bottom}-${faces.north}-${faces.south}-${faces.east}-${faces.west}`;
+    const en = this.locale === 'en';
+    const key = `${this.locale}-${faces.top}-${faces.bottom}-${faces.north}-${faces.south}-${faces.east}-${faces.west}`;
     const changed = this.prevFacesKey !== '' && this.prevFacesKey !== key;
     this.prevFacesKey = key;
 
+    const topMeta = getFaceMeta(faces.top, this.locale);
     this.topCornerEl.className = `top-face-corner ${faceClass(faces.top)}`;
-    this.topCornerEl.innerHTML = `<span class="tf-k">顶</span><span class="tf-v">${FACE_META[faces.top].shortLabel}</span>`;
+    this.topCornerEl.innerHTML = `<span class="tf-k">${en ? 'TOP' : '顶'}</span><span class="tf-v">${topMeta.shortLabel}</span>`;
 
     this.setTile(this.netCenter, faces.bottom, true, changed);
     this.setTile(this.netNorth, faces.north, false, changed);
@@ -1106,7 +1207,13 @@ export class GameHud {
   private setTile(el: HTMLElement, face: FaceType, isCenter: boolean, animate: boolean): void {
     const base = isCenter ? 'net-tile center-tile' : 'net-tile tappable';
     el.className = `${base} ${faceClass(face)}`;
-    const lbl = isCenter ? `${FACE_META[face].shortLabel}·底` : FACE_META[face].shortLabel;
+    const meta = getFaceMeta(face, this.locale);
+    const lbl =
+      this.locale === 'en'
+        ? meta.shortLabel
+        : isCenter
+          ? `${meta.shortLabel}·底`
+          : meta.shortLabel;
     el.innerHTML = `${faceIconSvg(face)}<span class="lbl">${lbl}</span>`;
     if (animate) {
       el.classList.add('is-swapped');
@@ -1114,7 +1221,6 @@ export class GameHud {
     }
   }
 
-  /** 灵动岛就地变形反馈（警告态附带轻摇微交互） */
   showToast(message: string, tone: 'info' | 'warn' | 'good' = 'info', durationMs = 2400): void {
     window.clearTimeout(this.islandResetTimer);
     this.islandEl.setAttribute('data-tone', tone);
@@ -1149,10 +1255,13 @@ export class GameHud {
     saveData: SaveData,
     endless: EndlessProgress,
   ): void {
+    const en = this.locale === 'en';
     const totalStars = Object.values(saveData).reduce((acc, p) => acc + p.stars, 0);
     const summary = this.root.querySelector('#sheet-stars-summary');
     if (summary) {
-      summary.textContent = `主线 ${totalStars} / ${LEVELS.length * 3} ★ · 无尽最高 ${endless.bestFloor} 层`;
+      summary.textContent = en
+        ? `Campaign ${totalStars} / ${LEVELS.length * 3} ★ · Endless Best ${endless.bestFloor}F`
+        : `主线 ${totalStars} / ${LEVELS.length * 3} ★ · 无尽最高 ${endless.bestFloor} 层`;
     }
 
     this.levelSheetBody.innerHTML = '';
@@ -1162,8 +1271,12 @@ export class GameHud {
     endlessCard.className = 'endless-entry-card tappable';
     endlessCard.innerHTML = `
       <div>
-        <div class="endless-entry-title">∞ 无尽试炼 · 第 ${endless.currentFloor} 层</div>
-        <div class="endless-entry-sub">BFS 实证可解 · 最高 ${endless.bestFloor} 层 · 累计通关 ${endless.totalCleared} 局</div>
+        <div class="endless-entry-title">${en ? `∞ Endless Trial · Floor ${endless.currentFloor}` : `∞ 无尽试炼 · 第 ${endless.currentFloor} 层`}</div>
+        <div class="endless-entry-sub">${
+          en
+            ? `Solver-verified puzzles · Best ${endless.bestFloor}F · Cleared ${endless.totalCleared}`
+            : `BFS 实证可解 · 最高 ${endless.bestFloor} 层 · 累计通关 ${endless.totalCleared} 局`
+        }</div>
       </div>
       ${SVG.arrowRight}
     `;
@@ -1175,9 +1288,10 @@ export class GameHud {
 
     const grouped = new Map<string, LevelDef[]>();
     for (const lvl of LEVELS) {
-      const list = grouped.get(lvl.chapter) ?? [];
+      const chapKey = localizeChapter(lvl.chapter, this.locale);
+      const list = grouped.get(chapKey) ?? [];
       list.push(lvl);
-      grouped.set(lvl.chapter, list);
+      grouped.set(chapKey, list);
     }
 
     for (const [chapter, lvls] of grouped.entries()) {
@@ -1188,12 +1302,13 @@ export class GameHud {
 
       for (const lvl of lvls) {
         const prog = saveData[lvl.id];
+        const loc = localizeLevel(lvl, this.locale);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `level-cell tappable ${currentMode === 'campaign' && lvl.id === currentLevelId ? 'active' : ''}`;
         btn.innerHTML = `
           <span class="num">${lvl.id}</span>
-          <span class="lname">${lvl.name}</span>
+          <span class="lname">${loc.name}</span>
           <span class="level-stars">${renderMiniStars(prog?.stars ?? 0)}</span>
         `;
         btn.addEventListener('click', () => {
@@ -1208,32 +1323,35 @@ export class GameHud {
   }
 
   refreshAchievements(saveData: SaveData, endless: EndlessProgress, stats: CareerStats): void {
-    const items = computeAchievements(saveData, endless, stats);
+    const en = this.locale === 'en';
+    const items = computeAchievements(saveData, endless, stats, this.locale);
     const unlockedCount = items.filter((a) => a.unlocked).length;
     const totalStars = Object.values(saveData).reduce((acc, p) => acc + p.stars, 0);
     const threeStarCount = Object.values(saveData).filter((p) => p.stars >= 3).length;
 
     const sub = this.root.querySelector('#ach-summary-sub');
     if (sub) {
-      sub.textContent = `已解锁 ${unlockedCount} / ${items.length} 项荣誉成就`;
+      sub.textContent = en
+        ? `Unlocked ${unlockedCount} / ${items.length} achievements`
+        : `已解锁 ${unlockedCount} / ${items.length} 项荣誉成就`;
     }
 
     this.achSheetBody.innerHTML = `
       <div class="stats-grid">
         <div class="stat-card">
-          <span class="stat-k">主线总星数</span>
+          <span class="stat-k">${en ? 'Campaign Stars' : '主线总星数'}</span>
           <span class="stat-v">${totalStars} / ${LEVELS.length * 3}</span>
         </div>
         <div class="stat-card">
-          <span class="stat-k">满三星关卡</span>
+          <span class="stat-k">${en ? '3-Star Clears' : '满三星关卡'}</span>
           <span class="stat-v">${threeStarCount} / ${LEVELS.length}</span>
         </div>
         <div class="stat-card">
-          <span class="stat-k">无尽最高纪录</span>
-          <span class="stat-v">第 ${endless.bestFloor} 层</span>
+          <span class="stat-k">${en ? 'Endless Best' : '无尽最高纪录'}</span>
+          <span class="stat-v">${en ? `Floor ${endless.bestFloor}` : `第 ${endless.bestFloor} 层`}</span>
         </div>
         <div class="stat-card">
-          <span class="stat-k">累计翻滚步数</span>
+          <span class="stat-k">${en ? 'Total Rolls' : '累计翻滚步数'}</span>
           <span class="stat-v">${stats.totalMoves}</span>
         </div>
       </div>
@@ -1259,7 +1377,6 @@ export class GameHud {
     `;
   }
 
-  /** 标志性时刻：SVG pathLength="1" 手绘星级逐颗绽放 + 同步星光音效 */
   showVictory(
     level: LevelDef,
     steps: number,
@@ -1267,9 +1384,11 @@ export class GameHud {
     hasNext: boolean,
     endlessProgress?: EndlessProgress,
   ): void {
+    const en = this.locale === 'en';
     const isEndless = Boolean(level.isEndless);
     const floor = level.endlessFloor ?? 1;
     const isCampaignFinale = !isEndless && !hasNext;
+    const loc = localizeLevel(level, this.locale);
 
     const starSvg = (index: number, isCenter: boolean) => {
       const earned = index <= stars;
@@ -1285,45 +1404,67 @@ export class GameHud {
 
     this.victoryCard.innerHTML = `
       <div style="font-size:12px;color:var(--ink-secondary);font-weight:600;">
-        ${isCampaignFinale ? '主线全通 · 大师殿堂达成' : level.chapter}
+        ${
+          isCampaignFinale
+            ? en
+              ? 'All 24 Levels Cleared · Master Sanctum Complete'
+              : '主线全通 · 大师殿堂达成'
+            : loc.chapter
+        }
       </div>
       <h2 class="sheet-title" style="font-size:22px;">
-        ${isEndless ? `第 ${floor} 层 · ${level.name}` : `第 ${level.id} 关 · ${level.name}`}
+        ${
+          isEndless
+            ? en
+              ? `Floor ${floor} · ${loc.name}`
+              : `第 ${floor} 层 · ${loc.name}`
+            : en
+              ? `Level ${level.id} · ${loc.name}`
+              : `第 ${level.id} 关 · ${loc.name}`
+        }
       </h2>
-      <div class="victory-stars-row" aria-label="获得 ${stars} 星">
+      <div class="victory-stars-row" aria-label="${en ? `Earned ${stars} stars` : `获得 ${stars} 星`}">
         ${starSvg(1, false)}
         ${starSvg(2, true)}
         ${starSvg(3, false)}
       </div>
       <div class="victory-metrics">
         <div class="metric-cell">
-          <span class="metric-label">本次步数</span>
+          <span class="metric-label">${en ? 'Your Moves' : '本次步数'}</span>
           <span class="metric-val">${steps}</span>
         </div>
         <div class="metric-cell">
-          <span class="metric-label">三星最优</span>
+          <span class="metric-label">${en ? '3-Star Par' : '三星最优'}</span>
           <span class="metric-val">${level.parSteps}</span>
         </div>
       </div>
       <div style="font-size:12.5px;color:var(--ink-secondary);">
         ${
           isCampaignFinale
-            ? '恭喜通关全部 24 座浮空圣殿！欢迎踏入无尽试炼'
+            ? en
+              ? 'Congratulations! Ready for Endless Trial?'
+              : '恭喜通关全部 24 座浮空圣殿！欢迎踏入无尽试炼'
             : isEndless && endlessProgress
-              ? `无尽纪录已达 ${endlessProgress.bestFloor} 层`
+              ? en
+                ? `Endless Best: Floor ${endlessProgress.bestFloor}`
+                : `无尽纪录已达 ${endlessProgress.bestFloor} 层`
               : stars === 3
-                ? '完美最优解，六面步法分毫不差'
-                : '漂亮过关，精简步数即可斩获满星'
+                ? en
+                  ? 'Flawless optimal solution!'
+                  : '完美最优解，六面步法分毫不差'
+                : en
+                  ? 'Cleared! Fewer moves unlock 3 stars.'
+                  : '漂亮过关，精简步数即可斩获满星'
         }
       </div>
       <div class="victory-actions">
-        <button class="cta-secondary tappable" id="btn-vic-replay" type="button">再试一次</button>
+        <button class="cta-secondary tappable" id="btn-vic-replay" type="button">${en ? 'Replay' : '再试一次'}</button>
         ${
           isEndless
-            ? `<button class="cta-primary endless tappable" id="btn-vic-next" type="button">第 ${floor + 1} 层 ${SVG.arrowRight}</button>`
+            ? `<button class="cta-primary endless tappable" id="btn-vic-next" type="button">${en ? `Floor ${floor + 1}` : `第 ${floor + 1} 层`} ${SVG.arrowRight}</button>`
             : hasNext
-              ? `<button class="cta-primary tappable" id="btn-vic-next" type="button">下一关 ${SVG.arrowRight}</button>`
-              : `<button class="cta-primary endless tappable" id="btn-vic-endless" type="button">无尽试炼 ∞</button>`
+              ? `<button class="cta-primary tappable" id="btn-vic-next" type="button">${en ? 'Next Level' : '下一关'} ${SVG.arrowRight}</button>`
+              : `<button class="cta-primary endless tappable" id="btn-vic-endless" type="button">${en ? 'Endless ∞' : '无尽试炼 ∞'}</button>`
         }
       </div>
     `;

@@ -3,20 +3,27 @@ import { SoundEngine } from './audio/soundEngine';
 import { addPos } from './core/cubeMath';
 import { generateEndlessLevel } from './core/endless';
 import { computeStars, createInitialState, stepMove } from './core/engine';
+import {
+  detectDefaultLocale,
+  getDirectionLabel,
+  localizeEngineMessage,
+} from './core/i18n';
 import { getLevelById, LEVELS } from './core/levels';
 import { solveFromState } from './core/solver';
 import { SaveManager } from './core/storage';
-import type { AppScreen, Direction, GameMode, LevelDef, WorldState } from './core/types';
+import type { AppScreen, Direction, GameMode, LevelDef, Locale, WorldState } from './core/types';
 import { InputController } from './input/inputController';
 import { MONETIZATION_POLICY } from './platform/adConfig';
 import {
   createPlatformStorageAdapter,
+  detectPlatform,
   hasInterstitialAdSupport,
   hasRewardedAdSupport,
   initPlatformSdk,
   notifyPlatformEvent,
   showInterstitialAd,
   showRewardedAd,
+  subscribePlatformMute,
   triggerPlatformHaptic,
   type AdLifecycleHooks,
 } from './platform/platformAdapter';
@@ -32,6 +39,7 @@ class CubeFlipApp {
 
   private screen: AppScreen = 'title';
   private mode: GameMode = 'campaign';
+  private locale: Locale = 'zh';
   private lastCampaignLevelId = 1;
   private endlessFloor = 1;
   private endlessVariant = 0;
@@ -41,12 +49,19 @@ class CubeFlipApp {
   private undoStack: WorldState[] = [];
   private busy = false;
   private adPlaying = false;
+  private unsubscribePlatformMute: () => void = () => {};
 
   constructor() {
     const canvasRoot = document.getElementById('canvas-container')!;
     const uiRoot = document.getElementById('ui-root')!;
 
     const settings = this.saveManager.getSettings();
+    const detectedPlatform = detectPlatform();
+    const urlLang = new URLSearchParams(window.location.search).get('lang');
+    this.locale =
+      urlLang === 'en' || urlLang === 'zh'
+        ? urlLang
+        : settings.locale ?? detectDefaultLocale(detectedPlatform);
     this.sound.applySettings(settings);
     this.endlessFloor = this.saveManager.getEndless().currentFloor;
     this.lastCampaignLevelId = this.saveManager.getNextRecommendedLevelId(LEVELS.length);
@@ -54,38 +69,43 @@ class CubeFlipApp {
     this.sceneManager = new SceneManager(canvasRoot);
     this.sceneManager.setHighDpi(settings.highDpi);
 
-    this.hud = new GameHud(uiRoot, {
-      onStartAdventure: () => this.startAdventureFromTitle(),
-      onReturnTitle: () => this.enterTitleScreen(),
-      onMove: (dir) => void this.handleMove(dir),
-      onUndo: () => this.handleUndo(),
-      onReset: () => this.resetLevel(),
-      onHint: () => void this.handleHint(),
-      onRerollEndless: () => void this.rerollEndless(),
-      onSwitchMode: (mode) => this.switchMode(mode),
-      onSelectLevel: (id) => {
-        this.mode = 'campaign';
-        this.enterPlayingScreen();
-        this.loadCampaignLevel(id, true);
+    this.hud = new GameHud(
+      uiRoot,
+      {
+        onStartAdventure: () => this.startAdventureFromTitle(),
+        onReturnTitle: () => this.enterTitleScreen(),
+        onMove: (dir) => void this.handleMove(dir),
+        onUndo: () => this.handleUndo(),
+        onReset: () => this.resetLevel(),
+        onHint: () => void this.handleHint(),
+        onRerollEndless: () => void this.rerollEndless(),
+        onSwitchMode: (mode) => this.switchMode(mode),
+        onSelectLevel: (id) => {
+          this.mode = 'campaign';
+          this.enterPlayingScreen();
+          this.loadCampaignLevel(id, true);
+        },
+        onNextLevel: () => void this.loadNextLevel(),
+        onToggleBgm: () => this.toggleBgm(),
+        onToggleSfx: () => this.toggleSfx(),
+        onQuickMuteToggle: () => this.quickMuteToggle(),
+        onChangeBgmVolume: (v) => this.changeBgmVolume(v),
+        onChangeSfxVolume: (v) => this.changeSfxVolume(v),
+        onToggleHaptics: () => this.toggleHaptics(),
+        onSetHighDpi: (enabled) => this.setHighDpi(enabled),
+        onSetLocale: (loc) => this.setLocale(loc),
+        onResetProgress: () => this.resetAllProgress(),
+        onUiSound: (kind) => this.playUiFeedback(kind),
+        onStarChime: (idx) => this.sound.playStarChime(idx),
+        onModalStateChange: (open) => {
+          if (this.screen === 'playing' && !this.state.won && !this.adPlaying) {
+            notifyPlatformEvent(open ? 'gameplay_stop' : 'gameplay_start');
+          }
+        },
+        getNowPlayingTitle: () => this.sound.getNowPlayingTitle(this.locale),
       },
-      onNextLevel: () => void this.loadNextLevel(),
-      onToggleBgm: () => this.toggleBgm(),
-      onToggleSfx: () => this.toggleSfx(),
-      onQuickMuteToggle: () => this.quickMuteToggle(),
-      onChangeBgmVolume: (v) => this.changeBgmVolume(v),
-      onChangeSfxVolume: (v) => this.changeSfxVolume(v),
-      onToggleHaptics: () => this.toggleHaptics(),
-      onSetHighDpi: (enabled) => this.setHighDpi(enabled),
-      onResetProgress: () => this.resetAllProgress(),
-      onUiSound: (kind) => this.playUiFeedback(kind),
-      onStarChime: (idx) => this.sound.playStarChime(idx),
-      onModalStateChange: (open) => {
-        if (this.screen === 'playing' && !this.state.won && !this.adPlaying) {
-          notifyPlatformEvent(open ? 'gameplay_stop' : 'gameplay_start');
-        }
-      },
-      getNowPlayingTitle: () => this.sound.getNowPlayingTitle(),
-    });
+      this.locale,
+    );
 
     this.input = new InputController(canvasRoot, {
       onMove: (dir) => void this.handleMove(dir),
@@ -122,11 +142,11 @@ class CubeFlipApp {
       this.mountLevel(showcaseLevel, false);
       this.enterTitleScreen();
     }
-    this.syncAdQuotaUi();
-    void initPlatformSdk().then(() => {
-      this.syncAdQuotaUi();
-      notifyPlatformEvent('loading_finished');
+    this.unsubscribePlatformMute = subscribePlatformMute((muted) => {
+      this.sound.setPlatformMuted(muted);
     });
+    this.syncAdQuotaUi();
+    notifyPlatformEvent('loading_finished');
   }
 
   private getAdHooks(): AdLifecycleHooks {
@@ -253,7 +273,18 @@ class CubeFlipApp {
     }
     this.hud.syncSettings(updated);
     if (this.screen === 'playing') {
-      this.hud.showToast(anyOn ? '音乐与音效已静音' : '原声配乐与音效已开启', 'info', 1400);
+      const en = this.locale === 'en';
+      this.hud.showToast(
+        anyOn
+          ? en
+            ? 'Music & SFX muted'
+            : '音乐与音效已静音'
+          : en
+            ? 'Audio enabled'
+            : '原声配乐与音效已开启',
+        'info',
+        1400,
+      );
     }
   }
 
@@ -290,8 +321,29 @@ class CubeFlipApp {
     this.sceneManager.setHighDpi(enabled);
     this.hud.syncSettings(updated);
     if (this.screen === 'playing') {
-      this.hud.showToast(enabled ? '已切换至高清 2x 渲染' : '已切换至省电 1.5x 渲染', 'info', 1500);
+      const en = this.locale === 'en';
+      this.hud.showToast(
+        enabled
+          ? en
+            ? 'Switched to HD 2x rendering'
+            : '已切换至高清 2x 渲染'
+          : en
+            ? 'Switched to Eco 1.5x rendering'
+            : '已切换至省电 1.5x 渲染',
+        'info',
+        1500,
+      );
     }
+  }
+
+  private setLocale(nextLocale: Locale): void {
+    if (this.locale === nextLocale) return;
+    this.locale = nextLocale;
+    this.saveManager.updateSettings({ locale: nextLocale });
+    this.hud.setLocale(nextLocale);
+    this.syncHud();
+    this.syncMetaPanels();
+    this.syncAdQuotaUi();
   }
 
   private resetAllProgress(): void {
@@ -303,7 +355,7 @@ class CubeFlipApp {
     this.syncMetaPanels();
     if (this.screen === 'playing') {
       this.loadCampaignLevel(1, true);
-      this.hud.showToast('全部游戏进度已重置', 'info', 1800);
+      this.hud.showToast(this.locale === 'en' ? 'All progress reset' : '全部游戏进度已重置', 'info', 1800);
     } else {
       this.mountLevel(getLevelById(24) ?? LEVELS[0]!, false);
       this.enterTitleScreen();
@@ -322,7 +374,13 @@ class CubeFlipApp {
       this.endlessVariant = 0;
       this.sound.setMusicState('playing', 2);
       this.loadEndlessFloor(this.endlessFloor, 0);
-      this.hud.showToast(`已进入无尽试炼 · 第 ${this.endlessFloor} 层`, 'good', 2000);
+      this.hud.showToast(
+        this.locale === 'en'
+          ? `Endless Trial · Floor ${this.endlessFloor}`
+          : `已进入无尽试炼 · 第 ${this.endlessFloor} 层`,
+        'good',
+        2000,
+      );
     } else {
       this.mode = 'campaign';
       this.sound.setMusicState('playing', 1);
@@ -410,10 +468,15 @@ class CubeFlipApp {
         try {
           const adRes = await showRewardedAd('endless_reroll', this.getAdHooks());
           if (!adRes.rewarded) {
+            const en = this.locale === 'en';
             this.hud.showToast(
               adRes.reason === 'skipped'
-                ? '完整观看视频即可解锁本次换题'
-                : '激励广告暂未就绪，请稍后再试',
+                ? en
+                  ? 'Watch the full ad to generate a new puzzle'
+                  : '完整观看视频即可解锁本次换题'
+                : en
+                  ? 'Ad unavailable right now, try again shortly'
+                  : '激励广告暂未就绪，请稍后再试',
               'info',
               2200,
             );
@@ -428,10 +491,15 @@ class CubeFlipApp {
 
     this.endlessVariant += 1;
     this.loadEndlessFloor(this.endlessFloor, this.endlessVariant, true);
+    const en = this.locale === 'en';
     this.hud.showToast(
       unlockedByAd
-        ? `激励解锁 · 已生成第 ${this.endlessFloor} 层全新机关岛`
-        : `已生成第 ${this.endlessFloor} 层全新机关岛（BFS 验算可解）`,
+        ? en
+          ? `Reward unlocked · New Floor ${this.endlessFloor} puzzle`
+          : `激励解锁 · 已生成第 ${this.endlessFloor} 层全新机关岛`
+        : en
+          ? `Generated solvable Floor ${this.endlessFloor} puzzle`
+          : `已生成第 ${this.endlessFloor} 层全新机关岛（BFS 验算可解）`,
       'good',
       2000,
     );
@@ -443,7 +511,7 @@ class CubeFlipApp {
     if (this.screen === 'playing') {
       notifyPlatformEvent('gameplay_start');
     }
-    this.hud.showToast('已重置本关', 'info', 1300);
+    this.hud.showToast(this.locale === 'en' ? 'Level reset' : '已重置本关', 'info', 1300);
   }
 
   private handleUndo(): void {
@@ -467,9 +535,13 @@ class CubeFlipApp {
     this.sound.unlockAndStartBgm();
 
     // 先验证当前局面确实可解，绝不让玩家白看广告后才提示“无解”
+    const en = this.locale === 'en';
     const solved = solveFromState(this.level, this.state, 90000);
     if (!solved.solvable || solved.path.length === 0) {
-      this.hud.showToast('当前局面暂无解，请点撤回或重开本关', 'warn');
+      this.hud.showToast(
+        en ? 'No path from here — try Undo or Reset' : '当前局面暂无解，请点撤回或重开本关',
+        'warn',
+      );
       return;
     }
 
@@ -484,8 +556,12 @@ class CubeFlipApp {
           if (!adRes.rewarded) {
             this.hud.showToast(
               adRes.reason === 'skipped'
-                ? '完整观看视频即可免费解锁本步提示'
-                : '激励广告暂未就绪，请稍后再试',
+                ? en
+                  ? 'Watch the full ad to unlock this hint'
+                  : '完整观看视频即可免费解锁本步提示'
+                : en
+                  ? 'Ad unavailable right now, try again shortly'
+                  : '激励广告暂未就绪，请稍后再试',
               'info',
               2200,
             );
@@ -499,20 +575,19 @@ class CubeFlipApp {
     }
 
     const nextDir = solved.path[0]!;
-    const dirNames: Record<Direction, string> = {
-      up: '上',
-      down: '下',
-      left: '左',
-      right: '右',
-    };
+    const dirLabel = getDirectionLabel(nextDir, this.locale);
     const nextPos = addPos(this.state.pos, nextDir, 1);
     this.sceneManager.boardRenderer.showHint(nextPos);
     this.sound.playHint();
     this.vibrate(10);
     this.hud.showToast(
       unlockedByAd
-        ? `激励解锁 · 最优建议：向【${dirNames[nextDir]}】翻滚（距终点 ${solved.steps} 步）`
-        : `最优建议：向【${dirNames[nextDir]}】翻滚（距终点 ${solved.steps} 步）`,
+        ? en
+          ? `Reward unlocked · Roll ${dirLabel} (${solved.steps} moves to goal)`
+          : `激励解锁 · 最优建议：向【${dirLabel}】翻滚（距终点 ${solved.steps} 步）`
+        : en
+          ? `Best move: Roll ${dirLabel} (${solved.steps} moves to goal)`
+          : `最优建议：向【${dirLabel}】翻滚（距终点 ${solved.steps} 步）`,
       'good',
       3000,
     );
@@ -535,7 +610,7 @@ class CubeFlipApp {
       this.sound.playBlocked();
       this.vibrate([12, 24, 12]);
       if (result.message) {
-        this.hud.showToast(result.message, 'warn');
+        this.hud.showToast(localizeEngineMessage(result.message, this.locale)!, 'warn');
       }
       await this.sceneManager.cubeRenderer.playBlockedBump(dir);
       this.busy = false;
@@ -593,7 +668,7 @@ class CubeFlipApp {
             upSpeed: 4.1,
           });
           if (result.message) {
-            this.hud.showToast(result.message, 'warn', 2800);
+            this.hud.showToast(localizeEngineMessage(result.message, this.locale)!, 'warn', 2800);
           }
         },
       },
@@ -633,7 +708,7 @@ class CubeFlipApp {
     }
 
     if (result.message && result.outcome !== 'won') {
-      this.hud.showToast(result.message, 'good', 2200);
+      this.hud.showToast(localizeEngineMessage(result.message, this.locale)!, 'good', 2200);
     }
 
     this.syncHud();
@@ -709,6 +784,7 @@ class CubeFlipApp {
   }
 
   dispose(): void {
+    this.unsubscribePlatformMute();
     this.hud.dispose();
     this.input.dispose();
     this.sceneManager.dispose();
@@ -716,7 +792,19 @@ class CubeFlipApp {
   }
 }
 
-const app = new CubeFlipApp();
+let activeApp: CubeFlipApp | null = null;
+
+async function bootstrap(): Promise<void> {
+  // 按 CrazyGames SDK v3 / Poki SDK v2 规范先完成异步初始化，确保云存档 Data Module 就绪后再读档
+  await initPlatformSdk();
+  activeApp = new CubeFlipApp();
+}
+
+void bootstrap();
+
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => app.dispose());
+  import.meta.hot.dispose(() => {
+    activeApp?.dispose();
+    activeApp = null;
+  });
 }

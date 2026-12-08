@@ -10,6 +10,7 @@ import {
   resetAdCooldownForScope,
   showInterstitialAd,
   showRewardedAd,
+  subscribePlatformMute,
   triggerPlatformHaptic,
 } from '../src/platform/platformAdapter';
 
@@ -223,5 +224,44 @@ describe('Multi-Platform Runtime & Ad Adapter', () => {
     expect(res2).toEqual({ rewarded: false, reason: 'skipped' });
     expect(createRewardedVideoAd).toHaveBeenCalledTimes(1);
     expect(closeListeners).toHaveLength(0);
+  });
+
+  it('routes cloud saves to CrazyGames SDK Data Module and syncs platform muteAudio setting', () => {
+    const cloud = new Map<string, string>();
+    const listeners: Array<(s: { muteAudio?: boolean }) => void> = [];
+    const removeListener = vi.fn();
+
+    const scope = {
+      CrazyGames: {
+        SDK: {
+          data: {
+            getItem: (k: string) => cloud.get(k) ?? null,
+            setItem: (k: string, v: string) => {
+              cloud.set(k, v);
+            },
+          },
+          game: {
+            settings: { muteAudio: true },
+            addSettingsChangeListener: (cb: (s: { muteAudio?: boolean }) => void) => {
+              listeners.push(cb);
+            },
+            removeSettingsChangeListener: removeListener,
+          },
+        },
+      },
+    };
+
+    const storage = createPlatformStorageAdapter(scope);
+    storage.setItem('save', '{"lvl":24}');
+    expect(storage.getItem('save')).toBe('{"lvl":24}');
+    expect(cloud.get('save')).toBe('{"lvl":24}');
+
+    const states: boolean[] = [];
+    const unsub = subscribePlatformMute((m) => states.push(m), scope);
+    expect(states).toEqual([true]);
+    listeners.forEach((cb) => cb({ muteAudio: false }));
+    expect(states).toEqual([true, false]);
+    unsub();
+    expect(removeListener).toHaveBeenCalledTimes(1);
   });
 });

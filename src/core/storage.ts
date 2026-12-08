@@ -147,6 +147,7 @@ export class SaveManager {
           typeof parsed.hasSeenOnboarding === 'boolean'
             ? parsed.hasSeenOnboarding
             : DEFAULT_SETTINGS.hasSeenOnboarding,
+        ...(parsed.locale === 'zh' || parsed.locale === 'en' ? { locale: parsed.locale } : {}),
       };
     } catch {
       return { ...DEFAULT_SETTINGS };

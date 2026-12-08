@@ -59,15 +59,27 @@ interface CrazyGamesAdCallbacks {
   adError?: (error: unknown, errorData?: unknown) => void;
 }
 
+interface CrazyGamesGameSettings {
+  muteAudio?: boolean;
+}
+
 interface CrazyGamesGlobal {
   SDK?: {
     init?: () => Promise<void>;
+    data?: {
+      getItem?: (key: string) => string | null;
+      setItem?: (key: string, value: string) => void;
+      removeItem?: (key: string) => void;
+    };
     game?: {
       loadingStart?: () => void;
       loadingStop?: () => void;
       gameplayStart?: () => void;
       gameplayStop?: () => void;
       happytime?: () => void;
+      settings?: CrazyGamesGameSettings;
+      addSettingsChangeListener?: (cb: (settings: CrazyGamesGameSettings) => void) => void;
+      removeSettingsChangeListener?: (cb: (settings: CrazyGamesGameSettings) => void) => void;
     };
     ad?: {
       requestAd?: (type: 'midgame' | 'rewarded', callbacks: CrazyGamesAdCallbacks) => void;
@@ -223,7 +235,7 @@ export function hasInterstitialAdSupport(scope?: unknown): boolean {
   return Boolean(mini?.createInterstitialAd && isValidAdUnitId(units?.interstitialAdUnitId));
 }
 
-/** 创建跨平台存档适配器：小游戏宿主自动走原生同步存储，Web/App 自动走 localStorage */
+/** 创建跨平台存档适配器：小游戏走原生同步存储，CrazyGames 走官方云存档 Data Module，Web 自动走 localStorage */
 export function createPlatformStorageAdapter(scope?: unknown): StorageAdapter {
   const mini = getMiniGameHost(scope);
   if (mini?.getStorageSync && mini?.setStorageSync) {
@@ -241,6 +253,41 @@ export function createPlatformStorageAdapter(scope?: unknown): StorageAdapter {
           mini.setStorageSync!(key, value);
         } catch {
           // 忽略配额或受限存储异常
+        }
+      },
+    };
+  }
+
+  const g = getHostGlobals(scope);
+  if (
+    typeof g.CrazyGames?.SDK?.data?.getItem === 'function' &&
+    typeof g.CrazyGames?.SDK?.data?.setItem === 'function'
+  ) {
+    const cgData = g.CrazyGames.SDK.data;
+    return {
+      getItem(key: string): string | null {
+        try {
+          const val = cgData.getItem!(key);
+          return typeof val === 'string' && val.length > 0 ? val : null;
+        } catch {
+          try {
+            return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+          } catch {
+            return null;
+          }
+        }
+      },
+      setItem(key: string, value: string): void {
+        try {
+          cgData.setItem!(key, value);
+        } catch {
+          try {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem(key, value);
+            }
+          } catch {
+            // 忽略受限存储异常
+          }
         }
       },
     };
@@ -321,6 +368,44 @@ export type PlatformLifecycleEvent =
   | 'gameplay_start'
   | 'gameplay_stop'
   | 'happy_time';
+
+/**
+ * 订阅平台级强制静音（CrazyGames SDK v3 底栏静音按钮优先于局内音量设置）：
+ * - 立即回调当前初始状态，并在平台设置变化时同步触发
+ * - 返回卸载函数便于热更新或销毁清理
+ */
+export function subscribePlatformMute(
+  onMuteChange: (muted: boolean) => void,
+  scope?: unknown,
+): () => void {
+  const g = getHostGlobals(scope);
+  const cgGame = g.CrazyGames?.SDK?.game;
+  if (!cgGame) return () => {};
+
+  try {
+    if (cgGame.settings && typeof cgGame.settings.muteAudio === 'boolean') {
+      onMuteChange(cgGame.settings.muteAudio);
+    }
+    if (typeof cgGame.addSettingsChangeListener === 'function') {
+      const listener = (next: CrazyGamesGameSettings) => {
+        if (typeof next?.muteAudio === 'boolean') {
+          onMuteChange(next.muteAudio);
+        }
+      };
+      cgGame.addSettingsChangeListener(listener);
+      return () => {
+        try {
+          cgGame.removeSettingsChangeListener?.(listener);
+        } catch {
+          // 忽略卸载异常
+        }
+      };
+    }
+  } catch {
+    // 平台监听异常不阻断启动
+  }
+  return () => {};
+}
 
 /** 零侵入桥接海外 Web 游戏平台 SDK（Poki / CrazyGames v3）的必填生命周期钩子 */
 export function notifyPlatformEvent(event: PlatformLifecycleEvent, scope?: unknown): void {

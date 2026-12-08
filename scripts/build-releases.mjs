@@ -15,20 +15,27 @@ const TARGETS = [
   {
     id: 'web-itch',
     zipName: `faceroll-v${VERSION}-web-itch.zip`,
+    defaultEnglish: false,
     headInject: '',
-    note: '纯净 Web / PWA / itch.io / Cloudflare Pages / GitHub Pages 通用版（无第三方广告脚本）',
+    note: '纯净 Web / PWA / itch.io / Cloudflare Pages / GitHub Pages 通用版（中英自适应，无第三方广告脚本）',
   },
   {
     id: 'crazygames',
     zipName: `faceroll-v${VERSION}-crazygames.zip`,
-    headInject: '    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>\n',
-    note: 'CrazyGames 专版（已注入官方 SDK v3，自动启用激励视频提示/换题与 3 分钟防打扰插屏）',
+    defaultEnglish: true,
+    headInject:
+      '    <script>globalThis.__FACEROLL_DEFAULT_LOCALE__="en";</script>\n' +
+      '    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>\n',
+    note: 'CrazyGames 专版（强制默认英文 + 官方 SDK v3，自动启用激励视频与 3 分钟防打扰插屏）',
   },
   {
     id: 'poki',
     zipName: `faceroll-v${VERSION}-poki.zip`,
-    headInject: '    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>\n',
-    note: 'Poki 专版（已注入官方 SDK v2，自动对接 rewardedBreak 与 commercialBreak）',
+    defaultEnglish: true,
+    headInject:
+      '    <script>globalThis.__FACEROLL_DEFAULT_LOCALE__="en";</script>\n' +
+      '    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>\n',
+    note: 'Poki 专版（强制默认英文 + 官方 SDK v2，自动对接 rewardedBreak 与 commercialBreak）',
   },
 ];
 
@@ -134,9 +141,14 @@ for (const t of TARGETS) {
   const zipEntries = distFiles.map(({ rel, full }) => {
     let data = fs.readFileSync(full);
     if (rel === 'index.html' && t.headInject) {
-      const html = data.toString('utf8');
+      let html = data.toString('utf8');
       if (!html.includes('</head>')) {
         throw new Error(`index.html missing </head> in ${t.id}`);
+      }
+      if (t.defaultEnglish) {
+        html = html
+          .replace('<html lang="zh-CN">', '<html lang="en">')
+          .replace('<title>翻面方块 · 立体属性解谜</title>', '<title>FaceRoll · 3D Elemental Cube Puzzle</title>');
       }
       data = Buffer.from(html.replace('</head>', `${t.headInject}  </head>`), 'utf8');
     }

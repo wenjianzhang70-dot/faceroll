@@ -1,5 +1,6 @@
+import { localizeMusicTitle } from '../core/i18n';
 import { createPlatformAudioContext } from '../platform/platformAdapter';
-import type { FaceType, FailReason, MusicSceneState, ThemeId } from '../core/types';
+import type { FaceType, FailReason, Locale, MusicSceneState, ThemeId } from '../core/types';
 
 /**
  * 音乐曲目编曲谱面（每小节 8 个八分音符，4 小节循环 = 32 步）：
@@ -176,6 +177,7 @@ export class SoundEngine {
   private sfxMuted = false;
   private bgmMuted = false;
   private adSuspended = false;
+  private platformMuted = false;
   private bgmVolume = 0.78;
   private sfxVolume = 0.85;
 
@@ -205,9 +207,12 @@ export class SoundEngine {
     return this.sfxVolume;
   }
 
-  getNowPlayingTitle(): string {
-    if (this.musicState === 'title') return TITLE_SUITE.title;
-    return THEME_SUITES[this.pendingTheme ?? this.currentTheme].title;
+  getNowPlayingTitle(locale: Locale = 'zh'): string {
+    if (this.musicState === 'title') {
+      return localizeMusicTitle('title', TITLE_SUITE.title, locale);
+    }
+    const themeKey = this.pendingTheme ?? this.currentTheme;
+    return localizeMusicTitle(themeKey, THEME_SUITES[themeKey].title, locale);
   }
 
   applySettings(opts: {
@@ -295,6 +300,19 @@ export class SoundEngine {
     }
   }
 
+  /** 平台级强制静音（如 CrazyGames 底栏静音按钮），优先级高于局内音量开关 */
+  setPlatformMuted(muted: boolean): void {
+    if (this.platformMuted === muted) return;
+    this.platformMuted = muted;
+    if (!this.ctx) return;
+    this.syncBusGains();
+    if (muted && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    } else if (!muted && !this.adSuspended && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
   /** 广告播放期间临时静音挂起全部总线，广告结束后无损恢复玩家原音量设置 */
   setAdSuspended(suspended: boolean): void {
     if (this.adSuspended === suspended) return;
@@ -306,7 +324,7 @@ export class SoundEngine {
         void this.ctx.suspend().catch(() => {});
       }
     } else {
-      if (this.ctx.state === 'suspended') {
+      if (!this.platformMuted && this.ctx.state === 'suspended') {
         void this.ctx.resume().catch(() => {});
       }
       this.syncBusGains();
@@ -314,7 +332,7 @@ export class SoundEngine {
   }
 
   private perceptualGain(vol01: number, muted: boolean): number {
-    if (this.adSuspended || muted || vol01 <= 0.001) return 0.0001;
+    if (this.adSuspended || this.platformMuted || muted || vol01 <= 0.001) return 0.0001;
     // 平方映射让 0..1 滑块符合人耳对数响度感知（audio-design 规范）
     return Math.max(0.0001, vol01 * vol01);
   }
@@ -360,6 +378,7 @@ export class SoundEngine {
   }
 
   private ensureContext(allowWhenSfxMuted = false): AudioContext | null {
+    if (this.platformMuted) return null;
     if (!allowWhenSfxMuted && (this.sfxMuted || this.sfxVolume <= 0.001)) return null;
     if (!this.ctx) {
       const created = createPlatformAudioContext();
