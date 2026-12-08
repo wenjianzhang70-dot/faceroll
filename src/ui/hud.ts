@@ -5,6 +5,7 @@ import {
   type AppScreen,
   type CareerStats,
   type CubeFaces,
+  type DailyQuota,
   type Direction,
   type EndlessProgress,
   type FaceType,
@@ -36,6 +37,7 @@ export interface HudCallbacks {
   onResetProgress(): void;
   onUiSound(kind: 'tap' | 'switch_on' | 'switch_off' | 'sheet_open' | 'sheet_close'): void;
   onStarChime(starIndex: 1 | 2 | 3): void;
+  onModalStateChange?(open: boolean): void;
   getNowPlayingTitle(): string;
 }
 
@@ -87,6 +89,7 @@ const SVG = {
   hint: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.8l1.6 4.2 4.2 1.6-4.2 1.6L10 14.4l-1.6-4.2-4.2-1.6 4.2-1.6L10 2.8z"/><path d="M15.4 13.8l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"/></svg>`,
   reset: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a6 6 0 1 1-1.7-4.2"/><path d="M16 3.5v3.2h-3.2"/></svg>`,
   reroll: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5h2.5c1.8 0 3.2 1.3 4.5 3.5s2.7 3.5 4.5 3.5H17"/><path d="M14.8 11.3l2.4 2.2-2.4 2.2"/><path d="M3 13.5h2.5c1.4 0 2.5-.8 3.6-2.2"/><path d="M11.6 8.3c.9-1.1 1.9-1.8 2.9-1.8H17"/><path d="M14.8 4.3l2.4 2.2-2.4 2.2"/></svg>`,
+  videoAd: `<svg viewBox="0 0 16 16" fill="currentColor" style="width:10px;height:10px;flex-shrink:0"><path d="M4.2 3.3a.9.9 0 0 1 1.36-.77l7.1 4.2a.9.9 0 0 1 0 1.54l-7.1 4.2a.9.9 0 0 1-1.36-.77V3.3z"/></svg>`,
   swipe: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h12M12 6l4 4-4 4"/></svg>`,
   warn: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.8v3.6M8 11.2h.01"/></svg>`,
   check: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.4l3 3 6-6.2"/></svg>`,
@@ -156,6 +159,8 @@ export class GameHud {
   private undoBtn!: HTMLButtonElement;
   private resetBtn!: HTMLButtonElement;
   private rerollBtn!: HTMLButtonElement;
+  private hintQuotaBadge!: HTMLElement;
+  private rerollQuotaBadge!: HTMLElement;
 
   private topCornerEl!: HTMLElement;
   private netCenter!: HTMLElement;
@@ -318,7 +323,7 @@ export class GameHud {
           </div>
 
           <div class="title-compliance">
-            健康游戏忠告：抵制不良游戏，拒绝盗版游戏 · 合理安排时间 · v1.0.0
+            健康游戏忠告：抵制不良游戏，拒绝盗版游戏 · 合理安排时间 · v1.1.0
           </div>
         </div>
       </div>
@@ -413,12 +418,12 @@ export class GameHud {
                 ${SVG.undo}<span>撤回</span>
               </button>
               <button class="dock-btn hint-btn tappable" id="btn-hint" type="button" title="实时计算最优下一步 (H)">
-                ${SVG.hint}<span>提示</span>
+                ${SVG.hint}<span>提示</span><span class="quota-pill" id="badge-hint-quota" style="display:none;"></span>
               </button>
             </div>
             <div class="dock-row">
               <button class="dock-btn compact-row reroll-btn tappable" id="btn-reroll" type="button" title="生成同层全新机关岛" style="display:none;">
-                ${SVG.reroll}<span>换题</span>
+                ${SVG.reroll}<span>换题</span><span class="quota-pill" id="badge-reroll-quota" style="display:none;"></span>
               </button>
               <button class="dock-btn compact-row tappable" id="btn-reset" type="button" title="重新开始本关 (R)">
                 ${SVG.reset}<span id="lbl-reset">重开本关</span>
@@ -640,7 +645,7 @@ export class GameHud {
               <div>
                 <div style="font-size:16px;font-weight:700;">翻面方块 · FaceRoll</div>
                 <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">
-                  版本 v1.0.0 · 24 关主线 + BFS 实证无尽试炼
+                  版本 v1.1.0 · 24 关主线 + BFS 实证无尽试炼
                 </div>
               </div>
             </div>
@@ -691,6 +696,8 @@ export class GameHud {
     this.undoBtn = this.root.querySelector('#btn-undo')!;
     this.resetBtn = this.root.querySelector('#btn-reset')!;
     this.rerollBtn = this.root.querySelector('#btn-reroll')!;
+    this.hintQuotaBadge = this.root.querySelector('#badge-hint-quota')!;
+    this.rerollQuotaBadge = this.root.querySelector('#badge-reroll-quota')!;
 
     this.topCornerEl = this.root.querySelector('#net-top-corner')!;
     this.netCenter = this.root.querySelector('#net-center')!;
@@ -960,17 +967,40 @@ export class GameHud {
     this.nowPlayingTrackEl.textContent = this.cb.getNowPlayingTitle();
   }
 
+  syncAdQuota(hasAds: boolean, quota: DailyQuota): void {
+    const updateBadge = (el: HTMLElement, remaining: number) => {
+      if (!hasAds) {
+        el.style.display = 'none';
+        el.removeAttribute('data-ad');
+        el.innerHTML = '';
+        return;
+      }
+      el.style.display = 'inline-flex';
+      if (remaining > 0) {
+        el.setAttribute('data-ad', 'false');
+        el.textContent = `${remaining}`;
+      } else {
+        el.setAttribute('data-ad', 'true');
+        el.innerHTML = `${SVG.videoAd}<span>广告</span>`;
+      }
+    };
+    updateBadge(this.hintQuotaBadge, quota.freeHintsLeft);
+    updateBadge(this.rerollQuotaBadge, quota.freeRerollsLeft);
+  }
+
   openSheet(id: SheetId): void {
     this.disarmResetButton();
     if (id === 'settings') {
       this.refreshNowPlaying();
     }
+    const wasClosed = this.activeSheet === null;
     this.activeSheet = id;
     for (const [k, el] of Object.entries(this.sheets) as [SheetId, HTMLElement][]) {
       el.setAttribute('data-open', k === id ? 'true' : 'false');
     }
     this.root.setAttribute('data-modal-open', 'true');
     this.cb.onUiSound('sheet_open');
+    if (wasClosed) this.cb.onModalStateChange?.(true);
   }
 
   closeAllModals(): void {
@@ -982,7 +1012,10 @@ export class GameHud {
     }
     this.victoryBackdrop.setAttribute('data-open', 'false');
     this.root.setAttribute('data-modal-open', 'false');
-    if (wasOpen) this.cb.onUiSound('sheet_close');
+    if (wasOpen) {
+      this.cb.onUiSound('sheet_close');
+      this.cb.onModalStateChange?.(false);
+    }
   }
 
   private shakeElement(el: HTMLElement): void {

@@ -1,9 +1,33 @@
-import type { CareerStats, EndlessProgress, GameSettings, LevelProgress, SaveData } from './types';
+import { MONETIZATION_POLICY } from '../platform/adConfig';
+import type {
+  CareerStats,
+  DailyQuota,
+  EndlessProgress,
+  GameSettings,
+  LevelProgress,
+  SaveData,
+} from './types';
 
 const STORAGE_KEY = 'fanmian_fangkuai_save_v1';
 const ENDLESS_KEY = 'fanmian_fangkuai_endless_v1';
 const SETTINGS_KEY = 'fanmian_fangkuai_settings_v1';
 const STATS_KEY = 'fanmian_fangkuai_stats_v1';
+const QUOTA_KEY = 'fanmian_fangkuai_quota_v1';
+
+function formatLocalDateKey(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function createFreshDailyQuota(dateKey: string): DailyQuota {
+  return {
+    dateKey,
+    freeHintsLeft: MONETIZATION_POLICY.dailyFreeHints,
+    freeRerollsLeft: MONETIZATION_POLICY.dailyFreeRerolls,
+  };
+}
 
 /**
  * 平台无关存档适配器接口：
@@ -68,6 +92,7 @@ export class SaveManager {
   private endless: EndlessProgress;
   private settings: GameSettings;
   private stats: CareerStats;
+  private quota: DailyQuota;
 
   constructor(adapter: StorageAdapter = defaultAdapter) {
     this.adapter = adapter;
@@ -75,6 +100,7 @@ export class SaveManager {
     this.endless = this.loadEndless();
     this.settings = this.loadSettings();
     this.stats = this.loadStats();
+    this.quota = this.loadQuota();
   }
 
   private loadCampaign(): SaveData {
@@ -139,6 +165,72 @@ export class SaveManager {
     } catch {
       return { ...DEFAULT_STATS };
     }
+  }
+
+  private loadQuota(now: Date = new Date()): DailyQuota {
+    const today = formatLocalDateKey(now);
+    const raw = this.adapter.getItem(QUOTA_KEY);
+    if (!raw) return createFreshDailyQuota(today);
+    try {
+      const parsed = JSON.parse(raw) as Partial<DailyQuota>;
+      if (parsed.dateKey !== today) return createFreshDailyQuota(today);
+      return {
+        dateKey: today,
+        freeHintsLeft: Math.max(
+          0,
+          Math.min(
+            MONETIZATION_POLICY.dailyFreeHints,
+            Number.isFinite(Number(parsed.freeHintsLeft))
+              ? Number(parsed.freeHintsLeft)
+              : MONETIZATION_POLICY.dailyFreeHints,
+          ),
+        ),
+        freeRerollsLeft: Math.max(
+          0,
+          Math.min(
+            MONETIZATION_POLICY.dailyFreeRerolls,
+            Number.isFinite(Number(parsed.freeRerollsLeft))
+              ? Number(parsed.freeRerollsLeft)
+              : MONETIZATION_POLICY.dailyFreeRerolls,
+          ),
+        ),
+      };
+    } catch {
+      return createFreshDailyQuota(today);
+    }
+  }
+
+  private persistQuota(): void {
+    this.adapter.setItem(QUOTA_KEY, JSON.stringify(this.quota));
+  }
+
+  private ensureTodayQuota(now: Date = new Date()): DailyQuota {
+    const today = formatLocalDateKey(now);
+    if (this.quota.dateKey !== today) {
+      this.quota = createFreshDailyQuota(today);
+      this.persistQuota();
+    }
+    return this.quota;
+  }
+
+  getDailyQuota(now: Date = new Date()): DailyQuota {
+    return { ...this.ensureTodayQuota(now) };
+  }
+
+  consumeFreeHint(now: Date = new Date()): boolean {
+    const q = this.ensureTodayQuota(now);
+    if (q.freeHintsLeft <= 0) return false;
+    this.quota = { ...q, freeHintsLeft: q.freeHintsLeft - 1 };
+    this.persistQuota();
+    return true;
+  }
+
+  consumeFreeReroll(now: Date = new Date()): boolean {
+    const q = this.ensureTodayQuota(now);
+    if (q.freeRerollsLeft <= 0) return false;
+    this.quota = { ...q, freeRerollsLeft: q.freeRerollsLeft - 1 };
+    this.persistQuota();
+    return true;
   }
 
   private persistCampaign(): void {

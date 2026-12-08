@@ -72,4 +72,38 @@ describe('Release Storage Settings & Achievements', () => {
     expect(mastered.every((a) => a.unlocked)).toBe(true);
     expect(mastered.every((a) => a.progressRatio === 1)).toBe(true);
   });
+
+  it('tracks daily free hint and endless reroll quotas and resets automatically on a new day', () => {
+    const mem = createMemoryStorage();
+    const sm = new SaveManager(mem);
+    const day1 = new Date(2026, 11, 8, 10, 0, 0);
+    const day2 = new Date(2026, 11, 9, 9, 0, 0);
+
+    expect(sm.getDailyQuota(day1)).toEqual({
+      dateKey: '2026-12-08',
+      freeHintsLeft: 3,
+      freeRerollsLeft: 2,
+    });
+
+    expect(sm.consumeFreeHint(day1)).toBe(true);
+    expect(sm.consumeFreeHint(day1)).toBe(true);
+    expect(sm.consumeFreeHint(day1)).toBe(true);
+    expect(sm.consumeFreeHint(day1)).toBe(false);
+
+    expect(sm.consumeFreeReroll(day1)).toBe(true);
+    expect(sm.consumeFreeReroll(day1)).toBe(true);
+    expect(sm.consumeFreeReroll(day1)).toBe(false);
+
+    // 同日重启保持已消耗额度
+    const smReload = new SaveManager(mem);
+    expect(smReload.getDailyQuota(day1).freeHintsLeft).toBe(0);
+    expect(smReload.getDailyQuota(day1).freeRerollsLeft).toBe(0);
+
+    // 跨日自动恢复满额免费次数
+    expect(smReload.getDailyQuota(day2)).toEqual({
+      dateKey: '2026-12-09',
+      freeHintsLeft: 3,
+      freeRerollsLeft: 2,
+    });
+  });
 });

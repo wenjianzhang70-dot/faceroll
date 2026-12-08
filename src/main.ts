@@ -8,10 +8,17 @@ import { solveFromState } from './core/solver';
 import { SaveManager } from './core/storage';
 import type { AppScreen, Direction, GameMode, LevelDef, WorldState } from './core/types';
 import { InputController } from './input/inputController';
+import { MONETIZATION_POLICY } from './platform/adConfig';
 import {
   createPlatformStorageAdapter,
+  hasInterstitialAdSupport,
+  hasRewardedAdSupport,
+  initPlatformSdk,
   notifyPlatformEvent,
+  showInterstitialAd,
+  showRewardedAd,
   triggerPlatformHaptic,
+  type AdLifecycleHooks,
 } from './platform/platformAdapter';
 import { SceneManager } from './render/sceneManager';
 import { GameHud } from './ui/hud';
@@ -33,6 +40,7 @@ class CubeFlipApp {
   private state!: WorldState;
   private undoStack: WorldState[] = [];
   private busy = false;
+  private adPlaying = false;
 
   constructor() {
     const canvasRoot = document.getElementById('canvas-container')!;
@@ -52,15 +60,15 @@ class CubeFlipApp {
       onMove: (dir) => void this.handleMove(dir),
       onUndo: () => this.handleUndo(),
       onReset: () => this.resetLevel(),
-      onHint: () => this.handleHint(),
-      onRerollEndless: () => this.rerollEndless(),
+      onHint: () => void this.handleHint(),
+      onRerollEndless: () => void this.rerollEndless(),
       onSwitchMode: (mode) => this.switchMode(mode),
       onSelectLevel: (id) => {
         this.mode = 'campaign';
         this.enterPlayingScreen();
         this.loadCampaignLevel(id, true);
       },
-      onNextLevel: () => this.loadNextLevel(),
+      onNextLevel: () => void this.loadNextLevel(),
       onToggleBgm: () => this.toggleBgm(),
       onToggleSfx: () => this.toggleSfx(),
       onQuickMuteToggle: () => this.quickMuteToggle(),
@@ -71,6 +79,11 @@ class CubeFlipApp {
       onResetProgress: () => this.resetAllProgress(),
       onUiSound: (kind) => this.playUiFeedback(kind),
       onStarChime: (idx) => this.sound.playStarChime(idx),
+      onModalStateChange: (open) => {
+        if (this.screen === 'playing' && !this.state.won && !this.adPlaying) {
+          notifyPlatformEvent(open ? 'gameplay_stop' : 'gameplay_start');
+        }
+      },
       getNowPlayingTitle: () => this.sound.getNowPlayingTitle(),
     });
 
@@ -78,7 +91,7 @@ class CubeFlipApp {
       onMove: (dir) => void this.handleMove(dir),
       onUndo: () => this.handleUndo(),
       onReset: () => this.resetLevel(),
-      onHint: () => this.handleHint(),
+      onHint: () => void this.handleHint(),
     });
 
     // 挂载只读性能采样钩子供调试与基线回归验证
@@ -109,7 +122,32 @@ class CubeFlipApp {
       this.mountLevel(showcaseLevel, false);
       this.enterTitleScreen();
     }
-    notifyPlatformEvent('loading_finished');
+    this.syncAdQuotaUi();
+    void initPlatformSdk().then(() => {
+      this.syncAdQuotaUi();
+      notifyPlatformEvent('loading_finished');
+    });
+  }
+
+  private getAdHooks(): AdLifecycleHooks {
+    return {
+      onAdStart: () => {
+        this.adPlaying = true;
+        this.sound.setAdSuspended(true);
+        notifyPlatformEvent('gameplay_stop');
+      },
+      onAdEnd: () => {
+        this.adPlaying = false;
+        this.sound.setAdSuspended(false);
+        if (this.screen === 'playing' && !this.state.won) {
+          notifyPlatformEvent('gameplay_start');
+        }
+      },
+    };
+  }
+
+  private syncAdQuotaUi(): void {
+    this.hud.syncAdQuota(hasRewardedAdSupport(), this.saveManager.getDailyQuota());
   }
 
   private vibrate(pattern: number | number[]): void {
@@ -273,7 +311,7 @@ class CubeFlipApp {
   }
 
   private switchMode(targetMode: GameMode): void {
-    if (this.busy) return;
+    if (this.busy || this.adPlaying) return;
     this.sound.unlockAndStartBgm();
     if (this.screen !== 'playing') {
       this.enterPlayingScreen();
@@ -331,35 +369,85 @@ class CubeFlipApp {
     this.hud.setCoachVisible(showCoach);
   }
 
-  private loadNextLevel(): void {
+  private async loadNextLevel(): Promise<void> {
+    if (this.busy || this.adPlaying) return;
+    const eligibleForInterstitial =
+      this.mode === 'endless' ||
+      this.level.id >= MONETIZATION_POLICY.interstitialMinCampaignLevel;
+    if (eligibleForInterstitial && hasInterstitialAdSupport()) {
+      this.busy = true;
+      try {
+        await showInterstitialAd(this.getAdHooks());
+      } finally {
+        this.busy = false;
+      }
+    }
+
     if (this.mode === 'endless') {
       this.loadEndlessFloor(this.endlessFloor + 1, 0, true);
+      notifyPlatformEvent('gameplay_start');
       return;
     }
     const next = getLevelById(this.level.id + 1);
     if (next) {
       this.loadCampaignLevel(next.id, true);
+      notifyPlatformEvent('gameplay_start');
     } else {
       this.switchMode('endless');
     }
   }
 
-  private rerollEndless(): void {
-    if (this.busy || this.mode !== 'endless') return;
+  private async rerollEndless(): Promise<void> {
+    if (this.busy || this.adPlaying || this.mode !== 'endless') return;
     this.sound.unlockAndStartBgm();
+
+    let unlockedByAd = false;
+    if (hasRewardedAdSupport()) {
+      const usedFree = this.saveManager.consumeFreeReroll();
+      this.syncAdQuotaUi();
+      if (!usedFree) {
+        this.busy = true;
+        try {
+          const adRes = await showRewardedAd('endless_reroll', this.getAdHooks());
+          if (!adRes.rewarded) {
+            this.hud.showToast(
+              adRes.reason === 'skipped'
+                ? '完整观看视频即可解锁本次换题'
+                : '激励广告暂未就绪，请稍后再试',
+              'info',
+              2200,
+            );
+            return;
+          }
+          unlockedByAd = true;
+        } finally {
+          this.busy = false;
+        }
+      }
+    }
+
     this.endlessVariant += 1;
     this.loadEndlessFloor(this.endlessFloor, this.endlessVariant, true);
-    this.hud.showToast(`已生成第 ${this.endlessFloor} 层全新机关岛（BFS 验算可解）`, 'good', 2000);
+    this.hud.showToast(
+      unlockedByAd
+        ? `激励解锁 · 已生成第 ${this.endlessFloor} 层全新机关岛`
+        : `已生成第 ${this.endlessFloor} 层全新机关岛（BFS 验算可解）`,
+      'good',
+      2000,
+    );
   }
 
   private resetLevel(): void {
-    if (this.busy) return;
+    if (this.busy || this.adPlaying) return;
     this.mountLevel(this.level, false);
+    if (this.screen === 'playing') {
+      notifyPlatformEvent('gameplay_start');
+    }
     this.hud.showToast('已重置本关', 'info', 1300);
   }
 
   private handleUndo(): void {
-    if (this.busy || this.undoStack.length === 0) return;
+    if (this.busy || this.adPlaying || this.undoStack.length === 0) return;
     this.sound.unlockAndStartBgm();
     const prev = this.undoStack.pop()!;
     this.state = prev;
@@ -374,14 +462,42 @@ class CubeFlipApp {
     this.syncHud();
   }
 
-  private handleHint(): void {
-    if (this.busy || this.state.won) return;
+  private async handleHint(): Promise<void> {
+    if (this.busy || this.adPlaying || this.state.won) return;
     this.sound.unlockAndStartBgm();
+
+    // 先验证当前局面确实可解，绝不让玩家白看广告后才提示“无解”
     const solved = solveFromState(this.level, this.state, 90000);
     if (!solved.solvable || solved.path.length === 0) {
       this.hud.showToast('当前局面暂无解，请点撤回或重开本关', 'warn');
       return;
     }
+
+    let unlockedByAd = false;
+    if (hasRewardedAdSupport()) {
+      const usedFree = this.saveManager.consumeFreeHint();
+      this.syncAdQuotaUi();
+      if (!usedFree) {
+        this.busy = true;
+        try {
+          const adRes = await showRewardedAd('hint', this.getAdHooks());
+          if (!adRes.rewarded) {
+            this.hud.showToast(
+              adRes.reason === 'skipped'
+                ? '完整观看视频即可免费解锁本步提示'
+                : '激励广告暂未就绪，请稍后再试',
+              'info',
+              2200,
+            );
+            return;
+          }
+          unlockedByAd = true;
+        } finally {
+          this.busy = false;
+        }
+      }
+    }
+
     const nextDir = solved.path[0]!;
     const dirNames: Record<Direction, string> = {
       up: '上',
@@ -394,14 +510,16 @@ class CubeFlipApp {
     this.sound.playHint();
     this.vibrate(10);
     this.hud.showToast(
-      `最优建议：向【${dirNames[nextDir]}】翻滚（距终点 ${solved.steps} 步）`,
+      unlockedByAd
+        ? `激励解锁 · 最优建议：向【${dirNames[nextDir]}】翻滚（距终点 ${solved.steps} 步）`
+        : `最优建议：向【${dirNames[nextDir]}】翻滚（距终点 ${solved.steps} 步）`,
       'good',
       3000,
     );
   }
 
   private async handleMove(dir: Direction): Promise<void> {
-    if (this.screen !== 'playing' || this.busy || this.state.won) return;
+    if (this.screen !== 'playing' || this.busy || this.adPlaying || this.state.won) return;
     this.sound.unlockAndStartBgm();
 
     if (!this.saveManager.getSettings().hasSeenOnboarding) {

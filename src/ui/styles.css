@@ -711,6 +711,7 @@ body,
 }
 
 .dock-btn {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   min-height: 44px;
@@ -753,6 +754,40 @@ body,
   background: linear-gradient(150deg, rgba(236, 226, 255, 0.92), rgba(220, 202, 252, 0.88));
   border-color: rgba(124, 86, 184, 0.28);
   color: #4d2f80;
+}
+
+.quota-pill {
+  position: absolute;
+  top: -6px;
+  right: 2px;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 253, 250, 0.96);
+  color: #5c3a06;
+  box-shadow:
+    0 2px 6px rgba(24, 22, 32, 0.16),
+    0 0 0 1.25px rgba(212, 158, 42, 0.32);
+  flex-shrink: 0;
+}
+
+.quota-pill[data-ad='true'] {
+  background: linear-gradient(145deg, #2b2732, #18161d);
+  color: #fff8ea;
+  box-shadow:
+    0 2px 7px rgba(24, 22, 32, 0.24),
+    0 0 0 1.5px rgba(255, 253, 250, 0.92);
+  padding: 0 5px;
 }
 
 /* ================= Apple iOS 底部抽屉（选关 / 图鉴与音效设置） ================= */

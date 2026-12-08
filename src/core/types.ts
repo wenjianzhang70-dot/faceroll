@@ -200,6 +200,12 @@ export interface CareerStats {
   readonly totalClears: number;
 }
 
+export interface DailyQuota {
+  readonly dateKey: string;
+  readonly freeHintsLeft: number;
+  readonly freeRerollsLeft: number;
+}
+
 export interface AchievementItem {
   readonly id: string;
   readonly title: string;

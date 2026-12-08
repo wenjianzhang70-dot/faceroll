@@ -175,6 +175,7 @@ export class SoundEngine {
 
   private sfxMuted = false;
   private bgmMuted = false;
+  private adSuspended = false;
   private bgmVolume = 0.78;
   private sfxVolume = 0.85;
 
@@ -294,8 +295,26 @@ export class SoundEngine {
     }
   }
 
+  /** 广告播放期间临时静音挂起全部总线，广告结束后无损恢复玩家原音量设置 */
+  setAdSuspended(suspended: boolean): void {
+    if (this.adSuspended === suspended) return;
+    this.adSuspended = suspended;
+    if (!this.ctx) return;
+    if (suspended) {
+      this.syncBusGains();
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      this.syncBusGains();
+    }
+  }
+
   private perceptualGain(vol01: number, muted: boolean): number {
-    if (muted || vol01 <= 0.001) return 0.0001;
+    if (this.adSuspended || muted || vol01 <= 0.001) return 0.0001;
     // 平方映射让 0..1 滑块符合人耳对数响度感知（audio-design 规范）
     return Math.max(0.0001, vol01 * vol01);
   }

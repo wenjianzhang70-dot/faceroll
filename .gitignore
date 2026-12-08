@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/*.zip
+release/copyright-cn/
 *.log
 .DS_Store
 Thumbs.db
